@@ -165,3 +165,8 @@ input[type=text],input[type=url],select{font:inherit;font-size:16px;width:100%;m
 label.f{display:block;font-weight:600;font-size:14px;margin:12px 0 6px}
 @media(prefers-reduced-motion:reduce){*{transition:none!important}}
 a.btn{text-decoration:none;color:inherit}
+/* HSK level switch */
+.seg{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:4px;padding:4px;border-radius:14px;background:var(--panel);margin:12px 0 10px}
+.seg button{border:0;background:transparent;border-radius:10px;min-height:40px;font-weight:700;font-size:15px;color:var(--mute);display:flex;align-items:center;justify-content:center;gap:6px}
+.seg button.on{background:var(--bg);color:var(--ink);box-shadow:0 1px 3px rgba(0,0,0,.12)}
+.seg i{font-style:normal;font-size:11px;min-width:18px;height:18px;padding:0 5px;border-radius:9px;background:var(--red);color:#fff;display:inline-grid;place-items:center}

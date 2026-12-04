@@ -9,9 +9,14 @@ const store = {
   get(k, d) { try { const v = localStorage.getItem("zw." + k); return v == null ? d : JSON.parse(v); } catch { return d; } },
   set(k, v) { try { localStorage.setItem("zw." + k, JSON.stringify(v)); } catch {} },
 };
-const S = Object.assign({ voiceA: "", voiceB: "", showPy: false, showEn: false, cardDir: "zh", dRate: 0.9, rRate: 0.9, lRate: 0.8 }, store.get("settings", {}));
+const S = Object.assign({ voiceA: "", voiceB: "", showPy: false, showEn: false, cardDir: "zh", deck: 5, dRate: 0.9, rRate: 0.9, lRate: 0.8 }, store.get("settings", {}));
 const saveS = () => store.set("settings", S);
 let cards = store.get("cards", {});      // id -> {b: box, d: due ms}
+// Older versions used ids "v0", "v1"…; move that progress to the new "w:<word>" ids.
+if (Object.keys(cards).some((k) => /^v\d+$/.test(k))) {
+  for (const k of Object.keys(cards)) { const m = k.match(/^v(\d+)$/); if (m && D.legacy[+m[1]]) { cards["w:" + D.legacy[+m[1]]] = cards[k]; delete cards[k]; } }
+  store.set("cards", cards);
+}
 let scores = store.get("scores", {});    // exercise id -> best %
 let myVideos = store.get("videos", []);
 
@@ -88,27 +93,32 @@ const INTERVAL = [0, 1, 2, 4, 8, 16, 32]; // days per box
 const NEW_PER_DAY = 10;
 const today = () => new Date().toISOString().slice(0, 10);
 let queue = null, flipped = false, extra = false;
+const DECKS = [4, 5, 6];
+const deckWords = (l = S.deck) => D.vocab.filter((v) => v.lvl === l);
+const newKey = (l) => "newToday" + l;
+const dueCount = (l) => { const now = Date.now(); return deckWords(l).filter((v) => cards[v.id] && cards[v.id].d <= now).length; };
 function buildQueue() {
   const now = Date.now();
-  const due = D.vocab.filter((v) => cards[v.id] && cards[v.id].d <= now).sort((a, b) => cards[a.id].d - cards[b.id].d);
-  const nt = store.get("newToday", { date: "", n: 0 });
+  const due = deckWords().filter((v) => cards[v.id] && cards[v.id].d <= now).sort((a, b) => cards[a.id].d - cards[b.id].d);
+  const nt = store.get(newKey(S.deck), { date: "", n: 0 });
   const left = Math.max(0, NEW_PER_DAY - (nt.date === today() ? nt.n : 0));
-  const fresh = D.vocab.filter((v) => !cards[v.id]).slice(0, extra ? 10 : left);
+  const fresh = deckWords().filter((v) => !cards[v.id]).slice(0, extra ? 10 : left);
   queue = [...due, ...fresh].map((v) => v.id);
-  if (extra && !queue.length) queue = D.vocab.slice().sort(() => Math.random() - 0.5).slice(0, 10).map((v) => v.id);
+  if (extra && !queue.length) queue = deckWords().sort(() => Math.random() - 0.5).slice(0, 10).map((v) => v.id);
 }
 function grade(ok) {
   const id = queue.shift();
   const c = cards[id];
-  if (!c) { const nt = store.get("newToday", { date: "", n: 0 }); store.set("newToday", { date: today(), n: (nt.date === today() ? nt.n : 0) + 1 }); }
+  const lvl = (D.vocab.find((x) => x.id === id) || {}).lvl || S.deck;
+  if (!c) { const nt = store.get(newKey(lvl), { date: "", n: 0 }); store.set(newKey(lvl), { date: today(), n: (nt.date === today() ? nt.n : 0) + 1 }); }
   if (ok) { const b = Math.min(6, (c ? c.b : 0) + 1); cards[id] = { b, d: Date.now() + INTERVAL[b] * DAY - 3600000 }; }
   else { cards[id] = { b: 1, d: Date.now() }; queue.splice(Math.min(3, queue.length), 0, id); }
   store.set("cards", cards);
   flipped = false; renderCards();
 }
 function deckBar() {
-  const n = D.vocab.length, cnt = [0, 0, 0];
-  D.vocab.forEach((v) => { const c = cards[v.id]; cnt[!c ? 0 : c.b >= 4 ? 2 : 1]++; });
+  const words = deckWords(), n = words.length, cnt = [0, 0, 0];
+  words.forEach((v) => { const c = cards[v.id]; cnt[!c ? 0 : c.b >= 4 ? 2 : 1]++; });
   return `<div class="deckbar" role="img" aria-label="${cnt[2]} known, ${cnt[1]} learning, ${cnt[0]} new">
     <span style="width:${cnt[2] / n * 100}%;background:var(--jade)"></span><span style="width:${cnt[1] / n * 100}%;background:var(--gold)"></span></div>
     <div class="legend"><span><i style="background:var(--jade)"></i>${cnt[2]} known</span><span><i style="background:var(--gold)"></i>${cnt[1]} learning</span><span><i style="background:var(--line)"></i>${cnt[0]} new</span></div>`;
@@ -135,7 +145,9 @@ function renderCards() {
         : `<button class="btn wide" id="flip">Show answer</button>`}</div>`;
   }
   $("#view").innerHTML = `<section class="view wrap">
-    <h2>Flashcards</h2><p class="sub">${D.vocab.length} words, HSK 4–5 · ${queue.length} to review now</p>
+    <h2>Flashcards</h2>
+    <div class="seg" role="tablist" aria-label="HSK level">${DECKS.map((l) => { const d = dueCount(l); return `<button role="tab" aria-selected="${l === S.deck}" class="${l === S.deck ? "on" : ""}" data-deck="${l}">HSK ${l}${d ? `<i>${d}</i>` : ""}</button>`; }).join("")}</div>
+    <p class="sub">${deckWords().length} words at HSK ${S.deck} · ${queue.length} to review now</p>
     ${deckBar()}
     <div class="row" style="margin-top:14px">
       <button class="chip ${zhFront ? "on" : ""}" data-dir="zh">汉字 → English</button>
@@ -150,6 +162,7 @@ function renderCards() {
   on("#good", () => grade(true));
   on("#sayword", () => { if (!zhFront && !flipped) return alertBox("Flip the card first."); TTS.play([{ text: v.h.replace("…", "，") }, { text: v.ex.zh }], { rate: 0.85 }); });
   on("#more", () => { extra = true; buildQueue(); renderCards(); });
+  document.querySelectorAll("[data-deck]").forEach((b) => (b.onclick = () => { S.deck = +b.dataset.deck; saveS(); queue = null; extra = false; flipped = false; renderCards(); }));
   document.querySelectorAll("[data-dir]").forEach((b) => (b.onclick = () => { S.cardDir = b.dataset.dir; saveS(); flipped = false; renderCards(); }));
   on("#py", () => { S.showPy = $("#py").checked; saveS(); renderCards(); });
 }
@@ -377,7 +390,7 @@ function renderVoice() {
   let armed = false;
   $("#reset").onclick = () => {
     if (!armed) { armed = true; $("#reset").textContent = "Tap again to confirm"; return; }
-    cards = {}; scores = {}; store.set("cards", cards); store.set("scores", scores); store.set("newToday", { date: "", n: 0 });
+    cards = {}; scores = {}; store.set("cards", cards); store.set("scores", scores); DECKS.forEach((l) => store.set(newKey(l), { date: "", n: 0 }));
     Object.keys(quizState).forEach((k) => delete quizState[k]); queue = null; S.lRate = 0.8; saveS();
     $("#reset").textContent = "Reset all progress"; armed = false; $("#rmsg").textContent = "Progress cleared.";
   };

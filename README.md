@@ -5,7 +5,7 @@ reading texts with questions, listening exercises whose speed adapts to your sco
 
 ## Files
 - `index.html`, `app.css`, `app.js`: the app
-- `data.js`: all the learning content, generated from `tools/content.js`
+- `data.js`: all the learning content, generated from `tools/content.js` and `tools/vocab_more.js` (HSK 4, 5 and 6 flashcard decks, 60 words each)
 - `sw.js`, `manifest.json`, `icon-*.png`: let it install on the home screen and work offline
 
 ## Add or change content
