@@ -203,7 +203,7 @@ function renderVoice() {
     <h3>Progreso</h3>
     <p class="small">Tu progreso se guarda solo en este teléfono.</p>
     <button class="btn" id="reset">Borrar todo el progreso</button> <span class="small" id="rmsg"></span>
-    <p class="small" style="margin-top:18px">Versión 6 · 历史之路</p>
+    <p class="small" style="margin-top:18px">Versión 7 · 历史之路</p>
   </section>`;
   const va = $("#va"), vb = $("#vb");
   if (va) { va.onchange = () => { S.voiceA = va.value; saveS(); }; vb.onchange = () => { S.voiceB = vb.value; saveS(); }; }
