@@ -1,5 +1,5 @@
 // Offline support: keeps a copy of the app on the phone. Bump VERSION after each update.
-const VERSION = "v9";
+const VERSION = "v10";
 const FILES = ["./", "index.html", "app.css", "app.js", "data.js", "manifest.json", "icon-180.png", "icon-192.png", "icon-512.png", "splash.jpg", "compass.png"];
 self.addEventListener("install", (e) => { e.waitUntil(caches.open(VERSION).then((c) => c.addAll(FILES.map((f) => new Request(f, { cache: "reload" }))))); self.skipWaiting(); });
 self.addEventListener("activate", (e) => { e.waitUntil(caches.keys().then((ks) => Promise.all(ks.filter((k) => k !== VERSION).map((k) => caches.delete(k))))); self.clients.claim(); });

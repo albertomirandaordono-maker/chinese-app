@@ -203,7 +203,7 @@ function renderVoice() {
     <h3>Progreso</h3>
     <p class="small">Tu progreso se guarda solo en este teléfono.</p>
     <button class="btn" id="reset">Borrar todo el progreso</button> <span class="small" id="rmsg"></span>
-    <p class="small" style="margin-top:18px">Versión 9 · 历史之路</p>
+    <p class="small" style="margin-top:18px">Versión 10 · 历史之路</p>
   </section>`;
   const va = $("#va"), vb = $("#vb");
   if (va) { va.onchange = () => { S.voiceA = va.value; saveS(); }; vb.onchange = () => { S.voiceB = vb.value; saveS(); }; }
@@ -559,7 +559,7 @@ if ("serviceWorker" in navigator && location.protocol === "https:") {
     }).catch(() => {});
     // When a new version takes over, reload once so it shows straight away.
     let reloaded = false, hadController = !!navigator.serviceWorker.controller;
-    navigator.serviceWorker.addEventListener("controllerchange", () => { if (hadController && !reloaded) { reloaded = true; location.reload(); } });
+    navigator.serviceWorker.addEventListener("controllerchange", () => { if (hadController && !reloaded) { reloaded = true; try { sessionStorage.setItem("zw.skipSplash", "1"); } catch {} location.reload(); } });
   } catch {}
 }
 }
