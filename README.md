@@ -1,4 +1,8 @@
-# 中文练习 · Chinese Practice
+# 历史之路 · Chinese Practice
+
+A gamified journey through Chinese history, from today back to the myths: 18 stages, each with 5 missions (~15 min),
+2 final bosses (~45 min) and an exam. Streaks, XP, imperial-exam ranks and collectible historical objects.
+Stage content lives in `tools/journey.js` (stage 1 is complete; the others are outlined).
 
 A personal iPhone web app for HSK 4–5 learners: flashcards with spaced repetition, dialogues,
 reading texts with questions, listening exercises whose speed adapts to your scores, and YouTube suggestions.

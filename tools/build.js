@@ -7,6 +7,7 @@ const fs = require("fs");
 const path = require("path");
 const C = require("./content.js");
 const M = require("./vocab_more.js");
+const J = require("./journey.js");
 
 // Per-character pinyin, aligned with the string ("" for punctuation and digits).
 const ER = "点会哪这那块玩事空味";
@@ -40,8 +41,32 @@ const data = {
   videos: C.videos,
 };
 
+
+/* journey (历史之路) */
+const W = ([h, es, en, lvl], paras) => {
+  const sent = paras.flatMap((p) => sentences(p[0])).find((x) => x.includes(h)) || "";
+  return { id: "j:" + h, h, p: joinPy(pinyin(h, { type: "array" })), es, en, lvl, ex: sent ? S(sent) : null };
+};
+const P = ([zh, es, en]) => ({ s: sentences(zh).map(S), es, en });
+const Q = ([q, o, a]) => ({ q, o, a });
+const jwords = new Map();
+data.journey = J.outline.map((o, i) => {
+  const n = i + 1, c = J.content[n];
+  const base = { n, zh: o.zh, es: o.es, en: o.en, dates: o.dates, item: o.item, ready: !!c };
+  if (!c) return { ...base, missions: o.missions.map((zh) => ({ zh })), bosses: o.bosses.map((zh) => ({ zh })) };
+  const lesson = (kind) => (m, k) => {
+    const all = [...m.paras, ...(m.listen ? m.listen.paras : [])];
+    const words = m.words.map((w) => W(w, all));
+    words.forEach((w) => { if (!jwords.has(w.id)) jwords.set(w.id, { ...w, stage: n }); });
+    return { id: `s${n}${kind}${k + 1}`, kind, zh: m.zh, es: m.es, en: m.en, years: m.years, words, paras: m.paras.map(P),
+      questions: m.questions.map(Q),
+      listen: m.listen && { intro_es: m.listen.intro_es, intro_en: m.listen.intro_en, paras: m.listen.paras.map(P), questions: m.listen.questions.map(Q) } };
+  };
+  return { ...base, missions: c.missions.map(lesson("m")), bosses: c.bosses.map(lesson("b")), exam: c.exam.map(Q) };
+});
+data.jwords = [...jwords.values()];
 const out = path.join(__dirname, "..", "data.js");
 fs.writeFileSync(out, "window.DATA=" + JSON.stringify(data) + ";\n");
 console.log("wrote", out, fs.statSync(out).size, "bytes;",
-  [4, 5, 6].map((l) => "HSK" + l + ": " + data.vocab.filter((v) => v.lvl === l).length).join(", "), "words,", data.dialogues.length, "dialogues,", data.readings.length, "readings,", data.listening.length, "listening");
+  [4, 5, 6].map((l) => "HSK" + l + ": " + data.vocab.filter((v) => v.lvl === l).length).join(", "), "words,", data.dialogues.length, "dialogues,", data.jwords.length, "history words,", data.readings.length, "readings,", data.listening.length, "listening");
 console.log(data.vocab.slice(0, 3).map((v) => v.h + " " + v.p).join(" | "), "|", data.vocab.find((v) => v.h.includes("…")).p);

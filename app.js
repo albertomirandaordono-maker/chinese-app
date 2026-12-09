@@ -9,7 +9,7 @@ const store = {
   get(k, d) { try { const v = localStorage.getItem("zw." + k); return v == null ? d : JSON.parse(v); } catch { return d; } },
   set(k, v) { try { localStorage.setItem("zw." + k, JSON.stringify(v)); } catch {} },
 };
-const S = Object.assign({ voiceA: "", voiceB: "", showPy: false, showEn: false, cardDir: "zh", deck: 5, dRate: 0.9, rRate: 0.9, lRate: 0.8 }, store.get("settings", {}));
+const S = Object.assign({ voiceA: "", voiceB: "", showPy: false, showEn: false, cardDir: "zh", deck: "H", tr: "es", dRate: 0.9, rRate: 0.9, lRate: 0.8 }, store.get("settings", {}));
 const saveS = () => store.set("settings", S);
 let cards = store.get("cards", {});      // id -> {b: box, d: due ms}
 // Older versions used ids "v0", "v1"…; move that progress to the new "w:<word>" ids.
@@ -91,10 +91,14 @@ function alertBox(msg) {
 /* ---------- flashcards (spaced repetition, Leitner boxes) ---------- */
 const INTERVAL = [0, 1, 2, 4, 8, 16, 32]; // days per box
 const NEW_PER_DAY = 10;
-const today = () => new Date().toISOString().slice(0, 10);
+const today = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`; };
 let queue = null, flipped = false, extra = false;
-const DECKS = [4, 5, 6];
-const deckWords = (l = S.deck) => D.vocab.filter((v) => v.lvl === l);
+const DECKS = ["H", 4, 5, 6];
+const deckName = (l) => (l === "H" ? "Historia" : "HSK " + l);
+// "H" = words from completed history missions; they enter the deck already studied, so there are no "new" ones.
+const histWord = (w) => ({ id: w.id, lvl: "H", h: w.h, p: w.p, e: S.tr === "en" ? w.en : w.es, ex: w.ex || { zh: "", py: [] }, exE: "" });
+const deckWords = (l = S.deck) => (l === "H" ? D.jwords.filter((w) => G.learned.includes(w.id)).map(histWord) : D.vocab.filter((v) => v.lvl === l));
+const findWord = (id) => D.vocab.find((x) => x.id === id) || (D.jwords.find((x) => x.id === id) ? histWord(D.jwords.find((x) => x.id === id)) : null);
 const newKey = (l) => "newToday" + l;
 const dueCount = (l) => { const now = Date.now(); return deckWords(l).filter((v) => cards[v.id] && cards[v.id].d <= now).length; };
 function buildQueue() {
@@ -109,7 +113,8 @@ function buildQueue() {
 function grade(ok) {
   const id = queue.shift();
   const c = cards[id];
-  const lvl = (D.vocab.find((x) => x.id === id) || {}).lvl || S.deck;
+  const lvl = (findWord(id) || {}).lvl || S.deck;
+  onReview();
   if (!c) { const nt = store.get(newKey(lvl), { date: "", n: 0 }); store.set(newKey(lvl), { date: today(), n: (nt.date === today() ? nt.n : 0) + 1 }); }
   if (ok) { const b = Math.min(6, (c ? c.b : 0) + 1); cards[id] = { b, d: Date.now() + INTERVAL[b] * DAY - 3600000 }; }
   else { cards[id] = { b: 1, d: Date.now() }; queue.splice(Math.min(3, queue.length), 0, id); }
@@ -125,11 +130,13 @@ function deckBar() {
 }
 function renderCards() {
   if (!queue) buildQueue();
-  const v = D.vocab.find((x) => x.id === queue[0]);
+  const v = findWord(queue[0]);
   const zhFront = S.cardDir === "zh";
   let card;
-  if (!v) {
-    card = `<div class="done"><div class="big serif">好</div><h3>All done for today</h3><p class="sub">Come back tomorrow for the next review. Cards you know well come back less often.</p>
+  if (!v && S.deck === "H" && !G.learned.length) {
+    card = `<div class="alldone"><div class="big serif">史</div><h3>Tu mazo «Historia» está vacío</h3><p class="sub">Las palabras de cada misión que completes aparecerán aquí para repasarlas.</p><a class="btn primary" href="#map">Ir al camino</a></div>`;
+  } else if (!v) {
+    card = `<div class="alldone"><div class="big serif">好</div><h3>All done for today</h3><p class="sub">Come back tomorrow for the next review. Cards you know well come back less often.</p>
       <button class="btn primary" id="more">Practise 10 more</button></div>`;
   } else {
     const long = v.h.length > 2;
@@ -146,8 +153,8 @@ function renderCards() {
   }
   $("#view").innerHTML = `<section class="view wrap">
     <h2>Flashcards</h2>
-    <div class="seg" role="tablist" aria-label="HSK level">${DECKS.map((l) => { const d = dueCount(l); return `<button role="tab" aria-selected="${l === S.deck}" class="${l === S.deck ? "on" : ""}" data-deck="${l}">HSK ${l}${d ? `<i>${d}</i>` : ""}</button>`; }).join("")}</div>
-    <p class="sub">${deckWords().length} words at HSK ${S.deck} · ${queue.length} to review now</p>
+    <div class="seg" role="tablist" aria-label="HSK level">${DECKS.map((l) => { const d = dueCount(l); return `<button role="tab" aria-selected="${l === S.deck}" class="${l === S.deck ? "on" : ""}" data-deck="${l}">${deckName(l)}${d ? `<i>${d}</i>` : ""}</button>`; }).join("")}</div>
+    <p class="sub">${S.deck === "H" ? `${deckWords().length} palabras de tus misiones` : `${deckWords().length} palabras · ${deckName(S.deck)}`} · ${queue.length} para repasar ahora</p>
     ${deckBar()}
     <div class="row" style="margin-top:14px">
       <button class="chip ${zhFront ? "on" : ""}" data-dir="zh">汉字 → English</button>
@@ -162,7 +169,7 @@ function renderCards() {
   on("#good", () => grade(true));
   on("#sayword", () => { if (!zhFront && !flipped) return alertBox("Flip the card first."); TTS.play([{ text: v.h.replace("…", "，") }, { text: v.ex.zh }], { rate: 0.85 }); });
   on("#more", () => { extra = true; buildQueue(); renderCards(); });
-  document.querySelectorAll("[data-deck]").forEach((b) => (b.onclick = () => { S.deck = +b.dataset.deck; saveS(); queue = null; extra = false; flipped = false; renderCards(); }));
+  document.querySelectorAll("[data-deck]").forEach((b) => (b.onclick = () => { S.deck = b.dataset.deck === "H" ? "H" : +b.dataset.deck; saveS(); queue = null; extra = false; flipped = false; renderCards(); }));
   document.querySelectorAll("[data-dir]").forEach((b) => (b.onclick = () => { S.cardDir = b.dataset.dir; saveS(); flipped = false; renderCards(); }));
   on("#py", () => { S.showPy = $("#py").checked; saveS(); renderCards(); });
 }
@@ -390,24 +397,347 @@ function renderVoice() {
   let armed = false;
   $("#reset").onclick = () => {
     if (!armed) { armed = true; $("#reset").textContent = "Tap again to confirm"; return; }
+    Object.assign(G, { xp: 0, streak: 0, best: 0, last: "", freezes: 0, days: {}, done: {}, exams: {}, items: [], learned: [], reviews: {} }); saveG(); updateStats();
     cards = {}; scores = {}; store.set("cards", cards); store.set("scores", scores); DECKS.forEach((l) => store.set(newKey(l), { date: "", n: 0 }));
     Object.keys(quizState).forEach((k) => delete quizState[k]); queue = null; S.lRate = 0.8; saveS();
     $("#reset").textContent = "Reset all progress"; armed = false; $("#rmsg").textContent = "Progress cleared.";
   };
 }
 
+/* ================= 历史之路 · game layer ================= */
+const pad = (x) => String(x).padStart(2, "0");
+const ymd = (d = new Date()) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+const dayDiff = (a, b) => Math.round((new Date(b + "T12:00") - new Date(a + "T12:00")) / DAY);
+const G = Object.assign({ xp: 0, streak: 0, best: 0, last: "", freezes: 0, days: {}, done: {}, exams: {}, items: [], learned: [], reviews: {} }, store.get("game", {}));
+const saveG = () => store.set("game", G);
+const RANKS = [[0, "童生", "Aspirante"], [400, "秀才", "Licenciado"], [1200, "举人", "Graduado provincial"], [2500, "贡士", "Candidato imperial"], [4500, "进士", "Doctor imperial"], [7000, "探花", "Tercer laureado"], [10000, "榜眼", "Segundo laureado"], [14000, "状元", "Primer laureado"]];
+const rankOf = (xp) => { let i = 0; RANKS.forEach((r, j) => { if (xp >= r[0]) i = j; }); return [RANKS[i], RANKS[i + 1]]; };
+const NUM = "一二三四五六七八九十";
+const cn = (n) => (n <= 10 ? NUM[n - 1] : "十" + NUM[n - 11]);
+const STAGES = D.journey;
+const steps = (st) => (st.ready ? [...st.missions.map((m) => m.id), ...st.bosses.map((b) => b.id), "exam" + st.n] : []);
+const isDone = (id) => (id.startsWith("exam") ? (G.exams[id.slice(4)] || 0) >= 80 : !!G.done[id]);
+const stageDone = (st) => st.ready && isDone("exam" + st.n);
+const stageOpen = (st) => st.n === 1 || stageDone(STAGES[st.n - 2]);
+const stepOpen = (st, id) => { if (!st.ready || !stageOpen(st)) return false; const s = steps(st), i = s.indexOf(id); return i === 0 || isDone(s[i - 1]) || isDone(id); };
+const findLesson = (id) => { for (const st of STAGES) for (const l of [...(st.missions || []), ...(st.bosses || [])]) if (l.id === id) return [st, l]; return []; };
+const nextStep = () => { for (const st of STAGES) { if (!st.ready) return { st, id: null }; for (const id of steps(st)) if (!isDone(id)) return { st, id }; } return null; };
+const stepInfo = (st, id) => {
+  if (id.startsWith("exam")) return { kind: "exam", zh: "考试", label: "Examen final", sub: `${st.exam.length} preguntas · aprueba con 80%`, min: 10, href: `#exam-${st.n}` };
+  const l = findLesson(id)[1], k = +id.slice(-1);
+  return l.kind === "m"
+    ? { kind: "m", zh: l.zh, label: `Misión ${k}`, sub: l.es, min: 15, href: `#lesson-${id}` }
+    : { kind: "b", zh: l.zh, label: `Final boss ${k}`, sub: l.es, min: 45, href: `#lesson-${id}` };
+};
+function markActive() {
+  const t = ymd();
+  if (G.last === t) return false;
+  if (G.last) {
+    const gap = dayDiff(G.last, t) - 1;
+    if (gap <= 0) G.streak++;
+    else if (gap <= G.freezes) { G.freezes -= gap; G.streak++; }
+    else G.streak = 1;
+  } else G.streak = 1;
+  G.last = t; G.days[t] = 1; G.best = Math.max(G.best, G.streak);
+  if (G.streak % 7 === 0) G.freezes = Math.min(2, G.freezes + 1);
+  saveG(); return true;
+}
+const streakNow = () => { if (!G.last) return 0; const gap = dayDiff(G.last, ymd()) - 1; return gap <= G.freezes ? G.streak : 0; };
+const activeToday = () => G.last === ymd();
+function onReview() {
+  const t = ymd(); G.reviews[t] = (G.reviews[t] || 0) + 1; G.xp += 2;
+  if (G.reviews[t] === 10) markActive();
+  saveG(); updateStats();
+}
+const FLAME = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2c1 4 5 6 5 11a5 5 0 0 1-10 0c0-2 1-3.5 2-4.5 0 2 1 3 2 3-1-3 0-6 1-9.5z" fill="currentColor"/></svg>';
+const SHIELD = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2 4 5v6c0 5 3.4 9.4 8 11 4.6-1.6 8-6 8-11V5l-8-3z" fill="currentColor"/></svg>';
+function updateStats() {
+  const el = $("#stats"); if (!el) return;
+  const s = streakNow();
+  el.innerHTML = `<span class="pill ${activeToday() ? "lit" : ""}" title="Racha">${FLAME}${s}</span><span class="pill xp" title="Puntos">${G.xp}<small>XP</small></span>`;
+}
+const trOf = (o) => (S.tr === "en" ? o.en : o.es);
+
+/* ---------- illustrations for collectibles ---------- */
+const ART = {
+  torch: `<svg viewBox="0 0 120 170" role="img" aria-label="Antorcha olímpica de Pekín 2008"><defs>
+    <linearGradient id="tsil" x1="0" x2="1"><stop offset="0" stop-color="#f1f2f4"/><stop offset=".5" stop-color="#bfc4cb"/><stop offset="1" stop-color="#868c95"/></linearGradient>
+    <linearGradient id="tred" x1="0" x2="1"><stop offset="0" stop-color="#f04a43"/><stop offset=".6" stop-color="#c8202f"/><stop offset="1" stop-color="#8e1019"/></linearGradient>
+    <linearGradient id="tfl" x1="0" y1="1" x2="0" y2="0"><stop offset="0" stop-color="#ff6a00"/><stop offset="1" stop-color="#ffd84a"/></linearGradient></defs>
+    <ellipse cx="62" cy="163" rx="22" ry="4" fill="#000" opacity=".12"/>
+    <path d="M60 6c10 12 20 22 12 40-2-8-6-10-8-16-3 9-11 12-9 20-12-10-8-30 5-44z" fill="url(#tfl)"/>
+    <path d="M60 24c4 6 7 10 3 18-1-4-3-5-4-8-2 4-5 6-4 10-5-6-2-14 5-20z" fill="#fff4c2" opacity=".85"/>
+    <path d="M36 50q24-8 50 0l-6 50H42z" fill="url(#tred)"/>
+    <g fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" opacity=".9">
+      <path d="M46 62c4-5 11-3 9 2-1 3-6 3-5-1"/><path d="M60 74c4-5 11-3 9 2-1 3-6 3-5-1"/><path d="M47 86c4-5 11-3 9 2-1 3-6 3-5-1"/><path d="M68 58c3-3 8-2 7 2"/></g>
+    <path d="M42 100h38l-9 60H51z" fill="url(#tsil)"/>
+    <path d="M42 100h38l-1 6H43z" fill="#7a2a2e" opacity=".35"/>
+    <ellipse cx="61" cy="50" rx="25" ry="5" fill="#5a0d12"/><ellipse cx="61" cy="49" rx="21" ry="3" fill="#ff9b3d" opacity=".6"/>
+    </svg>`,
+};
+const lockedArt = (n) => `<svg viewBox="0 0 120 170" aria-hidden="true"><rect x="22" y="47" width="76" height="76" rx="10" fill="none" stroke="currentColor" stroke-width="3" stroke-dasharray="6 6" opacity=".5"/><text x="60" y="98" text-anchor="middle" font-size="34" fill="currentColor" opacity=".55" font-family="Songti SC,STSong,serif">${cn(n)}</text></svg>`;
+const sealArt = (zh) => `<svg viewBox="0 0 120 170" aria-hidden="true"><rect x="20" y="45" width="80" height="80" rx="8" fill="var(--red)"/><text x="60" y="95" text-anchor="middle" font-size="${zh.length > 4 ? 13 : 18}" fill="#fff" font-family="Songti SC,STSong,serif">${esc(zh)}</text></svg>`;
+const artFor = (st, earned) => (earned ? ART[st.item.id] || sealArt(st.item.zh) : lockedArt(st.n));
+
+/* ---------- map (home) ---------- */
+function weekDots() {
+  const d = new Date(), dow = (d.getDay() + 6) % 7; d.setDate(d.getDate() - dow);
+  return "LMXJVSD".split("").map((l, i) => { const x = new Date(d); x.setDate(d.getDate() + i); const k = ymd(x);
+    return `<span class="day ${G.days[k] ? "on" : ""} ${k === ymd() ? "today" : ""}"><i></i>${l}</span>`; }).join("");
+}
+function renderMap() {
+  const [rk, nx] = rankOf(G.xp);
+  const pct = nx ? Math.round((G.xp - rk[0]) / (nx[0] - rk[0]) * 100) : 100;
+  const nxt = nextStep(), s = streakNow();
+  let cta = "";
+  if (nxt && nxt.id) { const inf = stepInfo(nxt.st, nxt.id);
+    cta = `<a class="cta ${inf.kind}" href="${inf.href}"><div class="cta-k">${inf.label} · Etapa ${nxt.st.n} · ${inf.min} min</div>
+      <div class="cta-t zh">${esc(inf.zh)}</div><div class="cta-s">${esc(inf.sub)}</div><span class="cta-go">${svg(ICON.play)} Empezar</span></a>`; }
+  else if (nxt) cta = `<div class="cta wait"><div class="cta-k">Etapa ${nxt.st.n}</div><div class="cta-t zh">${esc(nxt.st.zh)}</div><div class="cta-s">El contenido de esta etapa está en preparación. Mientras tanto, repasa tus tarjetas.</div></div>`;
+  const due = dueCount("H");
+  $("#view").innerHTML = `<section class="view wrap">
+    <div class="status">
+      <div class="rank"><span class="rank-zh serif">${rk[1]}</span><div><div class="rank-es">${rk[2]}</div>
+        <div class="xpbar"><span style="width:${pct}%"></span></div>
+        <div class="small">${G.xp} XP${nx ? ` · ${nx[0] - G.xp} para ${nx[1]}` : " · rango máximo"}</div></div></div>
+      <div class="streak ${activeToday() ? "lit" : ""}"><span class="fl">${FLAME}</span><b>${s}</b><span class="small">${s === 1 ? "día" : "días"} de racha</span>
+        <span class="frz" title="Salvoconductos: protegen tu racha si fallas un día">${[0, 1].map((i) => `<i class="${i < G.freezes ? "on" : ""}">${SHIELD}</i>`).join("")}</span></div>
+      <div class="week">${weekDots()}</div>
+      ${activeToday() ? "" : `<p class="small warn">Hoy aún no has practicado: completa una misión o repasa 10 tarjetas para mantener la racha.</p>`}
+    </div>
+    ${cta}
+    ${due ? `<a class="item" href="#cards" style="margin-top:10px"><div class="body"><div style="font-weight:700">Repaso pendiente</div><div class="en">${due} tarjeta${due > 1 ? "s" : ""} de tus misiones</div></div><span class="badge red">${due}</span><span class="chev">›</span></a>` : ""}
+    <h3 style="margin-top:28px">历史之路 · El camino</h3>
+    <p class="sub">De la China de hoy a los mitos: 18 etapas, una por semana.</p>
+    <ol class="road">${STAGES.map((st) => {
+      const open = stageOpen(st), done = stageDone(st), cur = open && !done;
+      const ss = steps(st), nd = ss.filter(isDone).length;
+      return `<li class="node ${done ? "done" : cur ? "cur" : "locked"}"><a href="#stage-${st.n}">
+        <span class="sealn serif">${cn(st.n)}</span>
+        <div class="nb"><div class="sname zh">${esc(st.zh)}</div><div class="smeta">${esc(st.es)} · ${esc(st.dates)}</div>
+        ${cur && st.ready ? `<div class="pbar"><span style="width:${nd / ss.length * 100}%"></span></div><div class="small">${nd} de ${ss.length} completadas</div>` : ""}
+        ${cur && !st.ready ? `<div class="small">En preparación</div>` : ""}</div>
+        ${done ? `<span class="badge ok">✓</span>` : !open ? `<span class="lock" aria-label="Bloqueada">${LOCK}</span>` : `<span class="chev">›</span>`}</a></li>`;
+    }).join("")}</ol>
+  </section>`;
+}
+const LOCK = '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg>';
+
+/* ---------- stage page ---------- */
+function renderStage(n) {
+  const st = STAGES[n - 1]; if (!st) return go("map");
+  const open = stageOpen(st);
+  const list = st.ready ? steps(st).map((id) => {
+    const inf = stepInfo(st, id), ok = isDone(id), can = stepOpen(st, id);
+    return `<li><a class="step ${inf.kind} ${ok ? "done" : can ? "open" : "locked"}" ${can ? `href="${inf.href}"` : ""}>
+      <span class="sk">${inf.kind === "m" ? "任务" : inf.kind === "b" ? "首领" : "考试"}</span>
+      <div class="body"><div class="st-l">${inf.label} · ${inf.min} min${id.startsWith("exam") && G.exams[n] ? ` · mejor nota ${G.exams[n]}%` : ""}</div><div class="st-t zh">${esc(inf.zh)}</div><div class="en">${esc(inf.sub)}</div></div>
+      ${ok ? `<span class="badge ok">✓</span>` : can ? `<span class="chev">›</span>` : `<span class="lock">${LOCK}</span>`}</a></li>`;
+  }).join("") : [...st.missions.map((m, i) => ["任务", `Misión ${i + 1}`, m.zh]), ...st.bosses.map((b, i) => ["首领", `Final boss ${i + 1}`, b.zh]), ["考试", "Examen final", "考试"]]
+    .map(([k, l, zh]) => `<li><div class="step locked"><span class="sk">${k}</span><div class="body"><div class="st-l">${l}</div><div class="st-t zh">${esc(zh)}</div></div><span class="lock">${LOCK}</span></div></li>`).join("");
+  const earned = G.items.includes(st.item.id);
+  $("#view").innerHTML = `<section class="view wrap"><a class="back" href="#map">‹ El camino</a>
+    <div class="stagehead"><span class="sealn big serif">${cn(n)}</span><div><h2 class="zh">${esc(st.zh)}</h2><p class="sub" style="margin:0">${esc(st.es)} · ${esc(st.dates)}</p></div></div>
+    ${!open ? `<p class="panel small">Supera el examen de la etapa ${n - 1} para desbloquear esta etapa.</p>` : ""}
+    ${!st.ready ? `<p class="panel small">El contenido de esta etapa está en preparación.</p>` : ""}
+    <ol class="steps">${list}</ol>
+    <h3>Tesoro de la etapa</h3>
+    <div class="prize ${earned ? "got" : ""}"><div class="art">${artFor(st, earned)}</div><div><div class="zh" style="font-weight:700;font-size:18px">${earned ? esc(st.item.zh) : "？？？"}</div>
+      <div class="small">${earned ? esc(st.item.es) : "Apruébalo todo para descubrirlo."}</div></div></div>
+  </section>`;
+}
+
+/* ---------- lessons ---------- */
+let LS = null;
+const STEPS = { m: [["cards", "Palabras"], ["text", "Texto"], ["words", "Vocabulario"], ["quiz", "Preguntas"]],
+  b: [["cards", "Palabras"], ["listen", "Escucha"], ["text", "Lectura"], ["words", "Vocabulario"], ["quiz", "Comprensión"]] };
+const trChips = () => `<div class="row chips">${[["es", "Español"], ["en", "English"], ["off", "Sin traducción"]].map(([k, l]) => `<button class="chip ${S.tr === k ? "on" : ""}" data-tr="${k}">${l}</button>`).join("")}</div>`;
+function parasHTML(paras, offset = 0) {
+  let k = offset;
+  return paras.map((p) => `<div class="para"><p class="zh text ${S.showPy ? "py" : ""}">${p.s.map((s) => `<span class="s" data-i="${k++}">${ruby(s, S.showPy)}</span>`).join("")}</p>${S.tr !== "off" ? `<p class="trp">${esc(trOf(p))}</p>` : ""}</div>`).join("");
+}
+const sentItems = (paras) => paras.flatMap((p) => p.s.map((s) => ({ text: s.zh, pause: 300 })));
+const lvlTag = (l) => (l ? `<span class="lv">HSK${l}</span>` : `<span class="lv x">+HSK</span>`);
+function renderLesson(id) {
+  const [st, L] = findLesson(id);
+  if (!L) return go("map");
+  if (!stepOpen(st, id)) return go("stage-" + st.n);
+  if (!LS || LS.id !== id) LS = { id, step: 0, card: 0, flip: false, q: { ans: {}, checked: false }, l: { ans: {}, checked: false }, done: null };
+  document.body.classList.add("immersive");
+  const ST = STEPS[L.kind], [key, label] = ST[LS.step];
+  const top = `<div class="lhead"><a class="back" href="#stage-${st.n}" style="margin:0">✕</a><div class="lprog">${ST.map((s, i) => `<span class="${i < LS.step ? "done" : i === LS.step ? "now" : ""}"></span>`).join("")}</div><span class="small">${LS.step + 1}/${ST.length}</span></div>
+    <div class="lk">${L.kind === "m" ? "任务 · Misión" : "首领 · Final boss"} · ${label}</div>
+    <h2 class="zh">${esc(L.zh)}</h2><p class="sub">${esc(trOf(L))}${L.years ? ` · ${esc(L.years)}` : ""}</p>`;
+  let body = "", nextLabel = "Siguiente", nextOK = true;
+  if (LS.done) return renderDone(st, L);
+  if (key === "cards") {
+    const w = L.words[LS.card];
+    body = `<div class="card ${LS.flip ? "flipped" : ""}" id="lcard"><button class="iconbtn say" id="lsay" aria-label="Escuchar">${ICON.speak}</button>
+      <div class="tzg ${w.h.length > 2 ? "wide" : ""}"><span class="hanzi serif ${w.h.length > 2 ? "long" : ""}">${esc(w.h)}</span></div>
+      ${LS.flip ? `<div class="p">${esc(w.p)}</div><div class="mean">${esc(trOf(w))}</div>${w.ex ? `<div class="ex"><div class="zh">${ruby(w.ex, true)}</div></div>` : ""}` : `<div class="hint">Toca la tarjeta para ver la respuesta</div>`}</div>
+      <div class="row" style="justify-content:space-between"><span class="small">Tarjeta ${LS.card + 1} de ${L.words.length} ${lvlTag(w.lvl)}</span>${trChips()}</div>`;
+    nextLabel = LS.card < L.words.length - 1 ? "Siguiente tarjeta" : L.kind === "m" ? "Al texto" : "A la escucha";
+  } else if (key === "text") {
+    body = `<div class="player"><div class="row"><button class="btn primary" id="playall"></button><label class="toggle"><input type="checkbox" id="tpy" ${S.showPy ? "checked" : ""}> Pinyin</label></div>
+      <div style="margin-top:8px">${trChips()}</div><div style="margin-top:8px">${speedChips(S.rRate, "rRate")}</div></div>
+      <div class="reading">${parasHTML(L.paras)}</div><p class="small">Toca una frase para escucharla.</p>`;
+  } else if (key === "words") {
+    body = `${trChips()}<ul class="wlist">${L.words.map((w, i) => `<li><button class="iconbtn" data-say="${i}" aria-label="Escuchar">${svg(ICON.speak)}</button><span class="w zh">${esc(w.h)}</span><span class="pp">${esc(w.p)}</span><span class="m">${esc(trOf(w))}</span>${lvlTag(w.lvl)}</li>`).join("")}</ul>
+      <p class="small">Estas palabras pasarán a tu mazo «Historia» al terminar.</p>`;
+  } else if (key === "listen") {
+    const Lq = LS.l, qs = L.listen.questions, right = qs.filter((q, i) => Lq.ans[i] === q.a).length;
+    body = `<p class="panel small">${esc(S.tr === "en" ? L.listen.intro_en : L.listen.intro_es)}</p>
+      <div class="speedbox"><div class="row" style="flex-wrap:nowrap;gap:16px"><button class="playbig" id="lplay" aria-label="Reproducir">${ICON.play}</button>
+        <div style="flex:1"><div class="lvl"><span class="num">${S.lRate.toFixed(2)}×</span><span class="badge red">${LEVEL(S.lRate)}</span></div><div class="small" id="lstat">Pulsa para escuchar</div></div></div>
+        <div style="margin-top:10px">${speedChips(S.lRate, "lRate", [0.7, 0.8, 0.9, 1, 1.1])}</div></div>
+      ${Lq.checked ? `<div class="result ${right / qs.length < 0.6 ? "low" : ""}"><strong>${right} / ${qs.length}</strong> correctas</div>` : ""}
+      ${quizHTML(qs, Lq.ans, Lq.checked)}
+      ${Lq.checked ? `<h3>Transcripción</h3>${trChips()}<div class="reading">${parasHTML(L.listen.paras)}</div>` : ""}`;
+    nextOK = Lq.checked; nextLabel = Lq.checked ? "A la lectura" : "Comprobar";
+  } else if (key === "quiz") {
+    const q = LS.q, qs = L.questions, right = qs.filter((x, i) => q.ans[i] === x.a).length;
+    body = `${q.checked ? `<div class="result ${right / qs.length < 0.6 ? "low" : ""}"><strong>${right} / ${qs.length}</strong> correctas</div>` : ""}${quizHTML(qs, q.ans, q.checked)}`;
+    nextLabel = q.checked ? "Terminar" : "Comprobar";
+  }
+  $("#view").innerHTML = `<section class="view wrap lesson">${top}${body}</section>
+    <div class="lessonbar"><div class="wrap row" style="flex-wrap:nowrap"><button class="btn" id="lprev" ${LS.step === 0 && LS.card === 0 ? "disabled" : ""}>Atrás</button><button class="btn primary wide" id="lnext">${nextLabel}</button></div></div>`;
+  const re = (keep = true) => { const y = scrollY; renderLesson(id); if (keep) scrollTo(0, y); else scrollTo(0, 0); };
+  document.querySelectorAll("[data-tr]").forEach((b) => (b.onclick = () => { S.tr = b.dataset.tr; saveS(); re(); }));
+  const go2 = (d) => { TTS.stop(); LS.step = Math.max(0, Math.min(ST.length - 1, LS.step + d)); LS.flip = false; re(false); };
+  $("#lprev").onclick = () => { if (key === "cards" && LS.card > 0) { LS.card--; LS.flip = false; return re(); } go2(-1); };
+  if (key === "cards") {
+    const w = L.words[LS.card];
+    $("#lcard").onclick = (e) => { if (e.target.closest("#lsay")) return; LS.flip = !LS.flip; re(); };
+    $("#lsay").onclick = () => TTS.play([{ text: w.h }, ...(w.ex && LS.flip ? [{ text: w.ex.zh }] : [])], { rate: 0.85 });
+    $("#lnext").onclick = () => { if (LS.card < L.words.length - 1) { LS.card++; LS.flip = false; re(); } else go2(1); };
+  } else if (key === "text") {
+    $("#playall").innerHTML = svg(ICON.play) + " Narración";
+    wirePlayer(sentItems(L.paras), "rRate", () => re());
+    $("#lnext").onclick = () => go2(1);
+  } else if (key === "words") {
+    document.querySelectorAll("[data-say]").forEach((b) => (b.onclick = () => TTS.say(L.words[+b.dataset.say].h, 0.8)));
+    $("#lnext").onclick = () => go2(1);
+  } else if (key === "listen") {
+    const Lq = LS.l, items = sentItems(L.listen.paras); let playing = false;
+    const btn = $("#lplay");
+    btn.onclick = () => { if (playing) { TTS.stop(); playing = false; btn.innerHTML = ICON.play; return; }
+      playing = true; btn.innerHTML = ICON.stop;
+      TTS.play(items, { rate: S.lRate, onItem: (i) => ($("#lstat").textContent = `Frase ${i + 1} de ${items.length}`), onDone: () => { playing = false; btn.innerHTML = ICON.play; $("#lstat").textContent = "Fin. Responde las preguntas."; } }); };
+    document.querySelectorAll("[data-rate]").forEach((b) => (b.onclick = () => { S[b.dataset.key] = +b.dataset.rate; saveS(); TTS.stop(); re(); }));
+    bindOpts(Lq, re);
+    if (Lq.checked) document.querySelectorAll(".s[data-i]").forEach((el) => (el.onclick = () => TTS.play([items[+el.dataset.i]], { rate: S.lRate })));
+    $("#lnext").onclick = () => { if (!Lq.checked) { if (Object.keys(Lq.ans).length < L.listen.questions.length) return alertBox("Responde todas las preguntas."); Lq.checked = true; return re(); } go2(1); };
+  } else if (key === "quiz") {
+    const q = LS.q; bindOpts(q, re);
+    $("#lnext").onclick = () => {
+      if (!q.checked) { if (Object.keys(q.ans).length < L.questions.length) return alertBox("Responde todas las preguntas."); q.checked = true; return re(); }
+      complete(st, L);
+    };
+  }
+}
+function bindOpts(state, re) {
+  document.querySelectorAll(".opt").forEach((b) => (b.onclick = () => { if (state.checked) return; state.ans[+b.dataset.q] = +b.dataset.o; re(); }));
+}
+function complete(st, L) {
+  const qs = L.questions, right = qs.filter((x, i) => LS.q.ans[i] === x.a).length;
+  const extra = L.listen ? L.listen.questions.filter((x, i) => LS.l.ans[i] === x.a).length : 0;
+  const first = !G.done[L.id];
+  const gain = first ? (L.kind === "m" ? 50 : 150) + 10 * (right + extra) : 0;
+  G.done[L.id] = { score: Math.round(right / qs.length * 100), date: ymd() };
+  let added = 0;
+  L.words.forEach((w) => { if (!G.learned.includes(w.id)) { G.learned.push(w.id); added++; } if (!cards[w.id]) cards[w.id] = { b: 1, d: Date.now() + DAY - 3600000 }; });
+  store.set("cards", cards);
+  const streakUp = markActive();
+  G.xp += gain; saveG(); updateStats();
+  LS.done = { gain, right: right + extra, total: qs.length + (L.listen ? L.listen.questions.length : 0), added, streakUp, first };
+  renderLesson(L.id); scrollTo(0, 0);
+}
+function renderDone(st, L) {
+  const d = LS.done, nxt = nextStep();
+  const inf = nxt && nxt.id ? stepInfo(nxt.st, nxt.id) : null;
+  $("#view").innerHTML = `<section class="view wrap lesson donebox">
+    <div class="stamp serif" aria-hidden="true">完成</div>
+    <h2 class="zh" style="text-align:center">${esc(L.zh)}</h2>
+    <p class="sub" style="text-align:center">${L.kind === "m" ? "¡Misión cumplida!" : "¡Boss derrotado!"}</p>
+    <div class="rewards">
+      <div><b>${d.first ? "+" + d.gain : "—"}</b><span>XP${d.first ? "" : " (repaso)"}</span></div>
+      <div><b>${d.right}/${d.total}</b><span>aciertos</span></div>
+      <div class="lit"><b>${FLAME}${streakNow()}</b><span>${d.streakUp ? "¡racha +1!" : "racha"}</span></div>
+    </div>
+    ${d.added ? `<p class="panel small">${d.added} palabras nuevas en tu mazo «Historia». Te las pediré mañana en el repaso.</p>` : ""}
+  </section>
+  <div class="lessonbar"><div class="wrap row" style="flex-wrap:nowrap"><a class="btn" href="#map">El camino</a>${inf ? `<a class="btn primary wide" href="${inf.href}">Siguiente: ${esc(inf.label)}</a>` : ""}</div></div>`;
+}
+
+/* ---------- exam ---------- */
+let EX = null;
+function renderExam(n) {
+  const st = STAGES[n - 1];
+  if (!st || !st.ready || !stepOpen(st, "exam" + n)) return go("stage-" + n);
+  if (!EX || EX.n !== n) EX = { n, ans: {}, checked: false, res: null };
+  document.body.classList.add("immersive");
+  const qs = st.exam, right = qs.filter((q, i) => EX.ans[i] === q.a).length, pct = Math.round(right / qs.length * 100);
+  let res = "";
+  if (EX.checked) {
+    res = pct >= 80
+      ? `<div class="prize got reveal"><div class="art">${artFor(st, true)}</div><div><div class="small">¡Aprobado con ${pct}%! Tesoro desbloqueado</div><div class="zh" style="font-weight:700;font-size:20px">${esc(st.item.zh)}</div><div style="font-weight:600">${esc(st.item.es)}</div>${st.item.desc_es ? `<p class="small">${esc(S.tr === "en" ? st.item.desc_en : st.item.desc_es)}</p>` : ""}${EX.res && EX.res.gain ? `<p><b>+${EX.res.gain} XP</b></p>` : ""}</div></div>
+         ${STAGES[n] ? `<p class="panel small">Etapa ${n + 1} desbloqueada: <b class="zh">${esc(STAGES[n].zh)}</b> · ${esc(STAGES[n].es)}</p>` : ""}`
+      : `<div class="result low"><strong>${right} / ${qs.length}</strong> · ${pct}%<div class="small">Necesitas un 80% (${Math.ceil(qs.length * 0.8)} aciertos). Repasa las misiones y vuelve a intentarlo: puedes repetirlo las veces que quieras.</div></div>`;
+  }
+  $("#view").innerHTML = `<section class="view wrap lesson"><div class="lhead"><a class="back" href="#stage-${n}" style="margin:0">✕</a><span class="small">Etapa ${n}</span></div>
+    <div class="lk">考试 · Examen final</div><h2 class="zh">${esc(st.zh)}</h2><p class="sub">${qs.length} preguntas sobre toda la etapa. Aprueba con un 80%.</p>
+    ${res}${quizHTML(qs, EX.ans, EX.checked)}</section>
+    <div class="lessonbar"><div class="wrap row" style="flex-wrap:nowrap">${EX.checked ? `<button class="btn" id="eretry">Repetir</button><a class="btn primary wide" href="#${pct >= 80 ? "treasures" : "stage-" + n}">${pct >= 80 ? "Ver mis tesoros" : "Volver a la etapa"}</a>` : `<button class="btn primary wide" id="echeck">Entregar examen</button>`}</div></div>`;
+  const re = () => { const y = scrollY; renderExam(n); scrollTo(0, y); };
+  bindOpts(EX, re);
+  const c = $("#echeck"); if (c) c.onclick = () => {
+    if (Object.keys(EX.ans).length < qs.length) return alertBox("Responde todas las preguntas.");
+    EX.checked = true;
+    const firstPass = pct >= 80 && !((G.exams[n] || 0) >= 80);
+    G.exams[n] = Math.max(G.exams[n] || 0, pct);
+    let gain = 0;
+    if (firstPass) { gain = 100 + (pct === 100 ? 50 : 0); G.xp += gain; if (!G.items.includes(st.item.id)) G.items.push(st.item.id); }
+    EX.res = { gain }; markActive(); saveG(); updateStats(); renderExam(n); scrollTo(0, 0);
+  };
+  const r = $("#eretry"); if (r) r.onclick = () => { EX = { n, ans: {}, checked: false, res: null }; renderExam(n); scrollTo(0, 0); };
+}
+
+/* ---------- treasures ---------- */
+function renderTreasures() {
+  $("#view").innerHTML = `<section class="view wrap"><h2>珍宝阁 · Tesoros</h2>
+    <p class="sub">${G.items.length} de ${STAGES.length} objetos. Cada etapa superada te da uno.</p>
+    <div class="vault">${STAGES.map((st) => { const got = G.items.includes(st.item.id);
+      return `<div class="relic ${got ? "got" : ""}"><div class="art">${artFor(st, got)}</div>
+        <div class="zh rn">${got ? esc(st.item.zh) : "？？？"}</div><div class="small">${got ? esc(st.item.es) : `Etapa ${st.n} · ${esc(st.es)}`}</div>
+        ${got && st.item.desc_es ? `<p class="small">${esc(S.tr === "en" ? st.item.desc_en : st.item.desc_es)}</p>` : ""}</div>`; }).join("")}</div>
+    <h3>Tus números</h3>
+    <div class="rewards"><div><b>${G.xp}</b><span>XP</span></div><div><b>${G.best}</b><span>mejor racha</span></div><div><b>${Object.keys(G.done).length}</b><span>lecciones</span></div></div>
+  </section>`;
+}
+
+/* ---------- practice hub ---------- */
+function renderMore() {
+  const L = [["#dialogues", "说", "Diálogos", "Conversaciones cotidianas con audio"], ["#reading", "读", "Lectura", "Textos con preguntas"], ["#listening", "听", "Escucha", "Velocidad que se adapta a tus resultados"], ["#videos", "看", "Vídeos", "Canales recomendados y tus enlaces"], ["#voice", "声", "Voz y ajustes", "Elige la voz china de tu iPhone"]];
+  $("#view").innerHTML = `<section class="view wrap"><h2>Práctica libre</h2><p class="sub">Para cuando te sobre tiempo, fuera del camino.</p>
+    <ul class="list">${L.map(([h, g, t, s]) => `<li><a class="item" href="${h}"><span class="seal zh" style="width:40px;height:40px">${g}</span><div class="body"><div style="font-weight:700">${t}</div><div class="en">${s}</div></div><span class="chev">›</span></a></li>`).join("")}</ul></section>`;
+}
+
 /* ---------- router ---------- */
-const TABS = [["cards", "卡", "Cards"], ["dialogues", "说", "Dialogues"], ["reading", "读", "Reading"], ["listening", "听", "Listening"], ["videos", "看", "Videos"]];
-const TITLES = { cards: "Flashcards", dialogues: "Dialogues", dialogue: "Dialogue", reading: "Reading", listening: "Listening", videos: "Videos", voice: "Settings" };
+const TABS = [["map", "征", "Camino"], ["cards", "卡", "Repaso"], ["treasures", "宝", "Tesoros"], ["more", "练", "Práctica"]];
+const TITLES = { map: "历史之路", stage: "历史之路", lesson: "历史之路", exam: "考试", cards: "Repaso", treasures: "珍宝阁", more: "Práctica", dialogues: "Diálogos", dialogue: "Diálogo", reading: "Lectura", listening: "Escucha", videos: "Vídeos", voice: "Ajustes" };
 function go(h) { location.hash = h; }
 function route() {
   TTS.stop();
-  const [name, n] = (location.hash.slice(1) || "cards").split("-");
-  const tab = { dialogue: "dialogues" }[name] || name;
+  const [name, n] = (location.hash.slice(1) || "map").split("-");
+  document.body.classList.remove("immersive");
+  const tab = { stage: "map", lesson: "map", exam: "map", dialogue: "more", dialogues: "more", reading: "more", listening: "more", videos: "more", voice: "more" }[name] || name;
   document.querySelectorAll("nav.tabs a").forEach((a) => a.classList.toggle("on", a.dataset.tab === tab));
-  $("#title").textContent = TITLES[name] ? "中文练习 · " + TITLES[name] : "中文练习";
-  ({ cards: renderCards, dialogues: renderDialogues, dialogue: () => renderDialogue(+n), reading: () => n != null ? renderReading(+n) : renderReadings(),
-     listening: () => n != null ? renderListening(+n) : renderListenings(), videos: renderVideos, voice: renderVoice }[name] || renderCards)();
+  $("#title").textContent = TITLES[name] || "中文练习";
+  updateStats();
+  if (name !== "lesson") LS = null;
+  if (name !== "exam") EX = null;
+  ({ map: renderMap, stage: () => renderStage(+n), lesson: () => renderLesson(n), exam: () => renderExam(+n), treasures: renderTreasures, more: renderMore, cards: renderCards, dialogues: renderDialogues, dialogue: () => renderDialogue(+n), reading: () => n != null ? renderReading(+n) : renderReadings(),
+     listening: () => n != null ? renderListening(+n) : renderListenings(), videos: renderVideos, voice: renderVoice }[name] || renderMap)();
   scrollTo(0, 0);
 }
 $("#tabs").innerHTML = TABS.map(([h, g, t]) => `<a href="#${h}" data-tab="${h}"><span class="g zh">${g}</span>${t}</a>`).join("");
