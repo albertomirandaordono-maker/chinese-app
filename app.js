@@ -203,6 +203,7 @@ function renderVoice() {
     <h3>Progreso</h3>
     <p class="small">Tu progreso se guarda solo en este teléfono.</p>
     <button class="btn" id="reset">Borrar todo el progreso</button> <span class="small" id="rmsg"></span>
+    <p class="small" style="margin-top:18px">Versión 5 · 历史之路</p>
   </section>`;
   const va = $("#va"), vb = $("#vb");
   if (va) { va.onchange = () => { S.voiceA = va.value; saveS(); }; vb.onchange = () => { S.voiceB = vb.value; saveS(); }; }
@@ -551,6 +552,14 @@ window.addEventListener("hashchange", route);
 route();
 
 if ("serviceWorker" in navigator && location.protocol === "https:") {
-  try { navigator.serviceWorker.register("sw.js").catch(() => {}); } catch {}
+  try {
+    // Always check for a new version (skip the browser's HTTP cache), also each time the app comes back to the foreground.
+    navigator.serviceWorker.register("sw.js", { updateViaCache: "none" }).then((r) => {
+      document.addEventListener("visibilitychange", () => { if (!document.hidden) r.update().catch(() => {}); });
+    }).catch(() => {});
+    // When a new version takes over, reload once so it shows straight away.
+    let reloaded = false, hadController = !!navigator.serviceWorker.controller;
+    navigator.serviceWorker.addEventListener("controllerchange", () => { if (hadController && !reloaded) { reloaded = true; location.reload(); } });
+  } catch {}
 }
 }
