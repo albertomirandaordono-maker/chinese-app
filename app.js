@@ -9,16 +9,13 @@ const store = {
   get(k, d) { try { const v = localStorage.getItem("zw." + k); return v == null ? d : JSON.parse(v); } catch { return d; } },
   set(k, v) { try { localStorage.setItem("zw." + k, JSON.stringify(v)); } catch {} },
 };
-const S = Object.assign({ voiceA: "", voiceB: "", showPy: false, showEn: false, cardDir: "zh", deck: "H", tr: "es", dRate: 0.9, rRate: 0.9, lRate: 0.8 }, store.get("settings", {}));
+const S = Object.assign({ voiceA: "", voiceB: "", showPy: false, cardDir: "zh", tr: "es", rRate: 0.9, lRate: 0.8 }, store.get("settings", {}));
 const saveS = () => store.set("settings", S);
 let cards = store.get("cards", {});      // id -> {b: box, d: due ms}
-// Older versions used ids "v0", "v1"…; move that progress to the new "w:<word>" ids.
-if (Object.keys(cards).some((k) => /^v\d+$/.test(k))) {
-  for (const k of Object.keys(cards)) { const m = k.match(/^v(\d+)$/); if (m && D.legacy[+m[1]]) { cards["w:" + D.legacy[+m[1]]] = cards[k]; delete cards[k]; } }
-  store.set("cards", cards);
-}
-let scores = store.get("scores", {});    // exercise id -> best %
-let myVideos = store.get("videos", []);
+// Keep only review progress for history words (the old HSK decks were removed).
+for (const k of Object.keys(cards)) if (!k.startsWith("j:")) delete cards[k];
+store.set("cards", cards);
+
 
 /* ---------- speech ---------- */
 const NOVELTY = /eddy|flo|grandma|grandpa|reed|rocko|sandy|shelley|bad news|bells|boing|bubbles|cellos|wobble|good news|jester|organ|superstar|trinoids|whisper|zarvox/i;
@@ -88,77 +85,64 @@ function alertBox(msg) {
   clearTimeout(alertTimer); alertTimer = setTimeout(() => (el.hidden = true), 3500);
 }
 
-/* ---------- flashcards (spaced repetition, Leitner boxes) ---------- */
+/* ---------- repaso (spaced repetition, Leitner boxes) ---------- */
+// The review deck holds the words of every completed mission; they enter already studied, so there are no "new" cards.
 const INTERVAL = [0, 1, 2, 4, 8, 16, 32]; // days per box
-const NEW_PER_DAY = 10;
-const today = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`; };
 let queue = null, flipped = false, extra = false;
-const DECKS = ["H", 4, 5, 6];
-const deckName = (l) => (l === "H" ? "Historia" : "HSK " + l);
-// "H" = words from completed history missions; they enter the deck already studied, so there are no "new" ones.
-const histWord = (w) => ({ id: w.id, lvl: "H", h: w.h, p: w.p, e: S.tr === "en" ? w.en : w.es, ex: w.ex || { zh: "", py: [] }, exE: "" });
-const deckWords = (l = S.deck) => (l === "H" ? D.jwords.filter((w) => G.learned.includes(w.id)).map(histWord) : D.vocab.filter((v) => v.lvl === l));
-const findWord = (id) => D.vocab.find((x) => x.id === id) || (D.jwords.find((x) => x.id === id) ? histWord(D.jwords.find((x) => x.id === id)) : null);
-const newKey = (l) => "newToday" + l;
-const dueCount = (l) => { const now = Date.now(); return deckWords(l).filter((v) => cards[v.id] && cards[v.id].d <= now).length; };
+const histWord = (w) => ({ id: w.id, h: w.h, p: w.p, e: S.tr === "en" ? w.en : w.es, ex: w.ex || { zh: "", py: [] } });
+const deckWords = () => D.jwords.filter((w) => G.learned.includes(w.id)).map(histWord);
+const findWord = (id) => { const w = D.jwords.find((x) => x.id === id); return w ? histWord(w) : null; };
+const dueCount = () => { const now = Date.now(); return deckWords().filter((v) => cards[v.id] && cards[v.id].d <= now).length; };
 function buildQueue() {
   const now = Date.now();
-  const due = deckWords().filter((v) => cards[v.id] && cards[v.id].d <= now).sort((a, b) => cards[a.id].d - cards[b.id].d);
-  const nt = store.get(newKey(S.deck), { date: "", n: 0 });
-  const left = Math.max(0, NEW_PER_DAY - (nt.date === today() ? nt.n : 0));
-  const fresh = deckWords().filter((v) => !cards[v.id]).slice(0, extra ? 10 : left);
-  queue = [...due, ...fresh].map((v) => v.id);
+  queue = deckWords().filter((v) => cards[v.id] && cards[v.id].d <= now).sort((a, b) => cards[a.id].d - cards[b.id].d).map((v) => v.id);
   if (extra && !queue.length) queue = deckWords().sort(() => Math.random() - 0.5).slice(0, 10).map((v) => v.id);
 }
 function grade(ok) {
-  const id = queue.shift();
-  const c = cards[id];
-  const lvl = (findWord(id) || {}).lvl || S.deck;
+  const id = queue.shift(), c = cards[id];
   onReview();
-  if (!c) { const nt = store.get(newKey(lvl), { date: "", n: 0 }); store.set(newKey(lvl), { date: today(), n: (nt.date === today() ? nt.n : 0) + 1 }); }
   if (ok) { const b = Math.min(6, (c ? c.b : 0) + 1); cards[id] = { b, d: Date.now() + INTERVAL[b] * DAY - 3600000 }; }
   else { cards[id] = { b: 1, d: Date.now() }; queue.splice(Math.min(3, queue.length), 0, id); }
   store.set("cards", cards);
   flipped = false; renderCards();
 }
 function deckBar() {
-  const words = deckWords(), n = words.length, cnt = [0, 0, 0];
-  words.forEach((v) => { const c = cards[v.id]; cnt[!c ? 0 : c.b >= 4 ? 2 : 1]++; });
-  return `<div class="deckbar" role="img" aria-label="${cnt[2]} known, ${cnt[1]} learning, ${cnt[0]} new">
-    <span style="width:${cnt[2] / n * 100}%;background:var(--jade)"></span><span style="width:${cnt[1] / n * 100}%;background:var(--gold)"></span></div>
-    <div class="legend"><span><i style="background:var(--jade)"></i>${cnt[2]} known</span><span><i style="background:var(--gold)"></i>${cnt[1]} learning</span><span><i style="background:var(--line)"></i>${cnt[0]} new</span></div>`;
+  const words = deckWords(), n = words.length || 1, cnt = [0, 0];
+  words.forEach((v) => { const c = cards[v.id]; cnt[c && c.b >= 4 ? 1 : 0]++; });
+  return `<div class="deckbar" role="img" aria-label="${cnt[1]} dominadas, ${cnt[0]} aprendiendo">
+    <span style="width:${cnt[1] / n * 100}%;background:var(--jade)"></span><span style="width:${cnt[0] / n * 100}%;background:var(--gold)"></span></div>
+    <div class="legend"><span><i style="background:var(--jade)"></i>${cnt[1]} dominadas</span><span><i style="background:var(--gold)"></i>${cnt[0]} aprendiendo</span></div>`;
 }
 function renderCards() {
   if (!queue) buildQueue();
   const v = findWord(queue[0]);
   const zhFront = S.cardDir === "zh";
+  const t = ymd(), rv = G.reviews[t] || 0;
   let card;
-  if (!v && S.deck === "H" && !G.learned.length) {
-    card = `<div class="alldone"><div class="big serif">史</div><h3>Tu mazo «Historia» está vacío</h3><p class="sub">Las palabras de cada misión que completes aparecerán aquí para repasarlas.</p><a class="btn primary" href="#map">Ir al camino</a></div>`;
+  if (!G.learned.length) {
+    card = `<div class="alldone"><div class="big serif">史</div><h3>Tu mazo está vacío</h3><p class="sub">Las palabras de cada misión que completes aparecerán aquí para repasarlas.</p><a class="btn primary" href="#map">Ir al camino</a></div>`;
   } else if (!v) {
-    card = `<div class="alldone"><div class="big serif">好</div><h3>All done for today</h3><p class="sub">Come back tomorrow for the next review. Cards you know well come back less often.</p>
-      <button class="btn primary" id="more">Practise 10 more</button></div>`;
+    card = `<div class="alldone"><div class="big serif">好</div><h3>Repaso terminado por hoy</h3><p class="sub">Vuelve mañana. Las palabras que ya dominas aparecen cada vez menos.</p>
+      <button class="btn primary" id="more">Practicar 10 más</button></div>`;
   } else {
     const long = v.h.length > 2;
     const tzg = `<div class="tzg ${long ? "wide" : ""}"><span class="hanzi serif ${long ? "long" : ""}">${esc(v.h)}</span></div>`;
     const front = zhFront ? tzg : `<div class="front-en">${esc(v.e)}</div>`;
-    const back = `${tzg}<div class="p">${esc(v.p)}</div><div class="mean">${esc(v.e)}</div>
-      <div class="ex"><div class="zh">${ruby(v.ex, S.showPy)}</div><div class="en">${esc(v.exE)}</div></div>`;
-    card = `<div class="card ${flipped ? "flipped" : ""}" id="card" role="button" aria-label="Flip card">
-      <button class="iconbtn say" id="sayword" aria-label="Listen">${ICON.speak}</button>
-      ${flipped ? back : front}${flipped ? "" : '<div class="hint">Tap the card to see the answer</div>'}</div>
+    const back = `${tzg}<div class="p">${esc(v.p)}</div><div class="mean">${esc(v.e)}</div>${v.ex.zh ? `<div class="ex"><div class="zh">${ruby(v.ex, S.showPy)}</div></div>` : ""}`;
+    card = `<div class="card ${flipped ? "flipped" : ""}" id="card" role="button" aria-label="Girar tarjeta">
+      <button class="iconbtn say" id="sayword" aria-label="Escuchar">${ICON.speak}</button>
+      ${flipped ? back : front}${flipped ? "" : '<div class="hint">Toca la tarjeta para ver la respuesta</div>'}</div>
       <div class="row">${flipped
-        ? `<button class="btn wide" id="again">Again</button><button class="btn jade wide" id="good">Got it</button>`
-        : `<button class="btn wide" id="flip">Show answer</button>`}</div>`;
+        ? `<button class="btn wide" id="again">Otra vez</button><button class="btn jade wide" id="good">La sé</button>`
+        : `<button class="btn wide" id="flip">Ver respuesta</button>`}</div>`;
   }
   $("#view").innerHTML = `<section class="view wrap">
-    <h2>Flashcards</h2>
-    <div class="seg" role="tablist" aria-label="HSK level">${DECKS.map((l) => { const d = dueCount(l); return `<button role="tab" aria-selected="${l === S.deck}" class="${l === S.deck ? "on" : ""}" data-deck="${l}">${deckName(l)}${d ? `<i>${d}</i>` : ""}</button>`; }).join("")}</div>
-    <p class="sub">${S.deck === "H" ? `${deckWords().length} palabras de tus misiones` : `${deckWords().length} palabras · ${deckName(S.deck)}`} · ${queue.length} para repasar ahora</p>
-    ${deckBar()}
+    <h2>Repaso</h2>
+    <p class="sub">${deckWords().length} palabras de tus misiones · ${queue.length} para repasar ahora${rv < 10 && G.learned.length ? ` · ${rv}/10 hoy para la racha` : ""}</p>
+    ${G.learned.length ? deckBar() : ""}
     <div class="row" style="margin-top:14px">
-      <button class="chip ${zhFront ? "on" : ""}" data-dir="zh">汉字 → English</button>
-      <button class="chip ${!zhFront ? "on" : ""}" data-dir="en">English → 汉字</button>
+      <button class="chip ${zhFront ? "on" : ""}" data-dir="zh">汉字 → significado</button>
+      <button class="chip ${!zhFront ? "on" : ""}" data-dir="en">significado → 汉字</button>
       <label class="toggle" style="margin-left:auto"><input type="checkbox" id="py" ${S.showPy ? "checked" : ""}> Pinyin</label>
     </div>
     ${card}</section>`;
@@ -167,14 +151,14 @@ function renderCards() {
   on("#flip", () => { flipped = true; renderCards(); });
   on("#again", () => grade(false));
   on("#good", () => grade(true));
-  on("#sayword", () => { if (!zhFront && !flipped) return alertBox("Flip the card first."); TTS.play([{ text: v.h.replace("…", "，") }, { text: v.ex.zh }], { rate: 0.85 }); });
+  on("#sayword", () => { if (!zhFront && !flipped) return alertBox("Gira la tarjeta primero."); TTS.play([{ text: v.h }, ...(v.ex.zh ? [{ text: v.ex.zh }] : [])], { rate: 0.85 }); });
   on("#more", () => { extra = true; buildQueue(); renderCards(); });
-  document.querySelectorAll("[data-deck]").forEach((b) => (b.onclick = () => { S.deck = b.dataset.deck === "H" ? "H" : +b.dataset.deck; saveS(); queue = null; extra = false; flipped = false; renderCards(); }));
   document.querySelectorAll("[data-dir]").forEach((b) => (b.onclick = () => { S.cardDir = b.dataset.dir; saveS(); flipped = false; renderCards(); }));
   on("#py", () => { S.showPy = $("#py").checked; saveS(); renderCards(); });
 }
 
-/* ---------- shared player for dialogues & readings ---------- */
+
+/* ---------- shared player for texts ---------- */
 function wirePlayer(items, rateKey, rerender) {
   let playing = false;
   const btn = $("#playall");
@@ -198,211 +182,40 @@ function wirePlayer(items, rateKey, rerender) {
 }
 const svg = (s) => s.replace("<svg", '<svg width="20" height="20"');
 
-/* ---------- dialogues ---------- */
-function renderDialogues() {
-  $("#view").innerHTML = `<section class="view wrap"><h2>Dialogues</h2><p class="sub">Everyday conversations. Tap any line to hear it.</p>
-  <ul class="list">${D.dialogues.map((d) => `<li><a class="item" href="#dialogue-${d.id.slice(1)}">
-    <div class="body"><div class="big zh">${esc(d.title)}</div><div class="en">${esc(d.titleEn)} · ${d.lines.length} lines</div></div><span class="chev">›</span></a></li>`).join("")}</ul></section>`;
-}
-function renderDialogue(n) {
-  const d = D.dialogues[n]; if (!d) return go("dialogues");
-  const items = d.lines.map((l) => ({ text: l.zh, speaker: l.s, pause: 450 }));
-  $("#view").innerHTML = `<section class="view wrap"><a class="back" href="#dialogues">‹ Dialogues</a>
-    <h2 class="zh">${esc(d.title)}</h2><p class="sub">${esc(d.titleEn)}. ${esc(d.scene)}</p>
-    <div class="player"><div class="row"><button class="btn primary" id="playall">${svg(ICON.play)} Play all</button>
-      <label class="toggle"><input type="checkbox" id="tpy" ${S.showPy ? "checked" : ""}> Pinyin</label>
-      <label class="toggle"><input type="checkbox" id="ten" ${S.showEn ? "checked" : ""}> English</label></div>
-      <div style="margin-top:8px">${speedChips(S.dRate, "dRate")}</div></div>
-    <div class="bubbles">${d.lines.map((l, i) => `<div class="bub ${l.s} s" data-i="${i}">
-      <div class="who">${esc(d.speakers[l.s])}</div><div class="zh">${ruby(l, S.showPy)}</div>${S.showEn ? `<div class="en">${esc(l.en)}</div>` : ""}</div>`).join("")}</div>
-  </section>`;
-  $("#playall").innerHTML = svg(ICON.play) + " Play all";
-  wirePlayer(items, "dRate", () => renderDialogue(n));
-}
+const LEVEL = (r) => r < 0.75 ? "Lento" : r < 0.95 ? "Aprendiz" : r < 1.05 ? "Natural" : "Rápido";
 
-/* ---------- reading ---------- */
-function renderReadings() {
-  $("#view").innerHTML = `<section class="view wrap"><h2>Reading</h2><p class="sub">Short texts at HSK 4–5 level, each with questions.</p>
-  <ul class="list">${D.readings.map((r, i) => { const sc = scores[r.id]; return `<li><a class="item" href="#reading-${i}">
-    <div class="body"><div class="big zh">${esc(r.title)}</div><div class="en">${esc(r.titleEn)}</div></div>
-    ${sc != null ? `<span class="badge ${sc >= 75 ? "ok" : "red"}">${sc}%</span>` : ""}<span class="chev">›</span></a></li>`; }).join("")}</ul></section>`;
-}
-const quizState = {};
-function renderReading(n) {
-  const r = D.readings[n]; if (!r) return go("reading");
-  const st = quizState[r.id] || (quizState[r.id] = { ans: {}, checked: false });
-  let k = 0; const items = [];
-  const paras = r.paragraphs.map((p) => `<p>${p.map((s) => { items.push({ text: s.zh }); return `<span class="s" data-i="${k++}">${ruby(s, S.showPy)}</span>`; }).join("")}</p>`).join("");
-  const right = r.questions.filter((q, i) => st.ans[i] === q.a).length;
-  $("#view").innerHTML = `<section class="view wrap"><a class="back" href="#reading">‹ Reading</a>
-    <h2 class="zh">${esc(r.title)}</h2><p class="sub">${esc(r.titleEn)}. Tap a sentence to hear it.</p>
-    <div class="player"><div class="row"><button class="btn primary" id="playall"></button>
-      <label class="toggle"><input type="checkbox" id="tpy" ${S.showPy ? "checked" : ""}> Pinyin</label></div>
-      <div style="margin-top:8px">${speedChips(S.rRate, "rRate")}</div></div>
-    <div class="text zh ${S.showPy ? "py" : ""}" style="margin-top:16px">${paras}</div>
-    <h3>Key words</h3><div class="notes">${r.notes.map((x) => `<span class="w zh">${esc(x.w)}</span><span class="pp">${esc(x.p)}</span><span>${esc(x.e)}</span>`).join("")}</div>
-    <h3>Questions</h3>
-    ${st.checked ? `<div class="result ${right / r.questions.length < 0.75 ? "low" : ""}"><strong>${right} / ${r.questions.length}</strong> correct</div>` : ""}
-    <div id="quiz">${quizHTML(r.questions, st.ans, st.checked)}</div>
-    <div class="row">${st.checked ? `<button class="btn wide" id="retry">Try again</button>` : `<button class="btn primary wide" id="check">Check answers</button>`}</div>
-  </section>`;
-  $("#playall").innerHTML = svg(ICON.play) + " Play all";
-  wirePlayer(items, "rRate", () => renderReading(n));
-  wireQuiz(st, r.questions, r.id, () => renderReading(n));
-}
-function wireQuiz(st, qs, id, rerender, onChecked) {
-  document.querySelectorAll(".opt").forEach((b) => (b.onclick = () => { st.ans[+b.dataset.q] = +b.dataset.o; const y = scrollY; rerender(); scrollTo(0, y); }));
-  const c = $("#check"); if (c) c.onclick = () => {
-    if (Object.keys(st.ans).length < qs.length) return alertBox("Answer every question first.");
-    st.checked = true;
-    const pct = Math.round(qs.filter((q, i) => st.ans[i] === q.a).length / qs.length * 100);
-    scores[id] = Math.max(scores[id] || 0, pct); store.set("scores", scores);
-    onChecked && onChecked(pct);
-    const y = scrollY; rerender(); scrollTo(0, y);
-  };
-  const t = $("#retry"); if (t) t.onclick = () => { st.ans = {}; st.checked = false; st.msg = ""; rerender(); };
-}
-
-/* ---------- listening (speed adapts to your results) ---------- */
-const LEVEL = (r) => r < 0.75 ? "Slow" : r < 0.95 ? "Learner" : r < 1.05 ? "Natural" : "Fast";
-function renderListenings() {
-  $("#view").innerHTML = `<section class="view wrap"><h2>Listening</h2>
-  <p class="sub">Listen first, answer, then read the transcript. Your speed adjusts to your scores.</p>
-  <div class="speedbox"><div class="lvl"><span><span class="num">${S.lRate.toFixed(2)}×</span></span><span class="badge red">${LEVEL(S.lRate)}</span></div>
-    <div class="small">Your listening speed. Get everything right and it goes up by 0.05×. Get less than half right and it goes down.</div></div>
-  <ul class="list">${D.listening.map((l, i) => { const sc = scores[l.id]; return `<li><a class="item" href="#listening-${i}">
-    <div class="body"><div class="big zh">${esc(l.title)}</div><div class="en">${esc(l.titleEn)} · ${"●".repeat(l.level)}${"○".repeat(3 - l.level)}</div></div>
-    ${sc != null ? `<span class="badge ${sc >= 67 ? "ok" : "red"}">${sc}%</span>` : ""}<span class="chev">›</span></a></li>`; }).join("")}</ul></section>`;
-}
-function renderListening(n) {
-  const l = D.listening[n]; if (!l) return go("listening");
-  const st = quizState[l.id] || (quizState[l.id] = { ans: {}, checked: false, transcript: false, played: -1 });
-  const items = l.sentences.map((s) => ({ text: s.zh, pause: 350 }));
-  const right = l.questions.filter((q, i) => st.ans[i] === q.a).length;
-  $("#view").innerHTML = `<section class="view wrap"><a class="back" href="#listening">‹ Listening</a>
-    <h2 class="zh">${esc(l.title)}</h2><p class="sub">${esc(l.titleEn)} · difficulty ${"●".repeat(l.level)}${"○".repeat(3 - l.level)}</p>
-    <div class="speedbox">
-      <div class="row" style="flex-wrap:nowrap;gap:16px"><button class="playbig" id="lplay" aria-label="Play">${ICON.play}</button>
-        <div style="flex:1"><div class="lvl"><span class="num">${S.lRate.toFixed(2)}×</span><span class="badge red">${LEVEL(S.lRate)}</span></div>
-        <div class="small" id="lstat">Sentence 0 of ${items.length}</div></div></div>
-      <div class="track" aria-hidden="true">${l.sentences.map((s, i) => `<span style="flex:${s.zh.length}" class="${i <= st.played ? "played" : ""}"></span>`).join("")}</div>
-      <div class="row"><button class="chip" id="slower">− Slower</button><button class="chip" id="faster">+ Faster</button></div>
-    </div>
-    <h3>Questions</h3>
-    ${st.checked ? `<div class="result ${right / l.questions.length < 0.5 ? "low" : ""}"><strong>${right} / ${l.questions.length}</strong> correct<div class="small">${esc(st.msg || "")}</div></div>` : ""}
-    ${quizHTML(l.questions, st.ans, st.checked)}
-    <div class="row">${st.checked ? `<button class="btn wide" id="retry">Try again</button>` : `<button class="btn primary wide" id="check">Check answers</button>`}
-      <button class="btn wide" id="tr">${st.transcript ? "Hide" : "Show"} transcript</button></div>
-    ${st.transcript ? `<h3>Transcript</h3><label class="toggle"><input type="checkbox" id="tpy" ${S.showPy ? "checked" : ""}> Pinyin</label>
-      <div class="text zh ${S.showPy ? "py" : ""}" style="margin-top:10px"><p>${l.sentences.map((s, i) => `<span class="s" data-i="${i}">${ruby(s, S.showPy)}</span>`).join("")}</p></div>
-      <p class="small">Tap a sentence to replay it.</p>` : ""}
-  </section>`;
-  const re = () => { const y = scrollY; renderListening(n); scrollTo(0, y); };
-  let playing = false;
-  const segs = [...document.querySelectorAll(".track span")];
-  const btn = $("#lplay");
-  const mark = (i) => {
-    st.played = Math.max(st.played, i - 1);
-    segs.forEach((s, j) => { s.className = j === i ? "now" : j < i ? "played" : ""; });
-    $("#lstat").textContent = `Sentence ${i + 1} of ${items.length}`;
-    document.querySelectorAll(".s.now").forEach((e) => e.classList.remove("now"));
-    const el = document.querySelector(`.s[data-i="${i}"]`); if (el) el.classList.add("now");
-  };
-  const stopUI = (finished) => { playing = false; btn.innerHTML = ICON.play; if (finished === true) { st.played = items.length - 1; segs.forEach((s) => (s.className = "played")); $("#lstat").textContent = "Finished. Answer the questions below, or play again."; } };
-  btn.onclick = () => {
-    if (playing) { TTS.stop(); return stopUI(); }
-    playing = true; btn.innerHTML = ICON.stop;
-    TTS.play(items, { rate: S.lRate, onItem: mark, onDone: stopUI });
-  };
-  const bump = (d) => { S.lRate = Math.round(Math.min(1.3, Math.max(0.6, S.lRate + d)) * 100) / 100; saveS(); TTS.stop(); re(); };
-  $("#slower").onclick = () => bump(-0.05);
-  $("#faster").onclick = () => bump(0.05);
-  $("#tr").onclick = () => { st.transcript = !st.transcript; TTS.stop(); re(); };
-  document.querySelectorAll(".s[data-i]").forEach((el) => (el.onclick = () => TTS.play([items[+el.dataset.i]], { rate: S.lRate, onItem: mark, onDone: () => {} })));
-  const py = $("#tpy"); if (py) py.onchange = () => { S.showPy = py.checked; saveS(); re(); };
-  wireQuiz(st, l.questions, l.id, re, (pct) => {
-    const old = S.lRate;
-    if (pct === 100) S.lRate = Math.min(1.3, Math.round((S.lRate + 0.05) * 100) / 100);
-    else if (pct < 50) S.lRate = Math.max(0.6, Math.round((S.lRate - 0.05) * 100) / 100);
-    saveS();
-    st.msg = S.lRate > old ? `Great! Your speed goes up to ${S.lRate.toFixed(2)}×.` : S.lRate < old ? `Speed lowered to ${S.lRate.toFixed(2)}×. Listen once more with the transcript.` : `Speed stays at ${S.lRate.toFixed(2)}×. Check the transcript for the parts you missed.`;
-  });
-}
-
-/* ---------- videos ---------- */
-function ytParse(url) {
-  try {
-    const u = new URL(url.trim());
-    if (!/youtube\.com|youtu\.be/.test(u.hostname)) return null;
-    const list = u.searchParams.get("list");
-    let id = u.hostname.includes("youtu.be") ? u.pathname.slice(1) : u.searchParams.get("v") || (u.pathname.match(/\/(shorts|embed|live)\/([\w-]{6,})/) || [])[2];
-    if (id && !/^[\w-]{6,20}$/.test(id)) id = null;
-    if (!id && !list) return null;
-    return { id, list };
-  } catch { return null; }
-}
-let openVid = null;
-function renderVideos() {
-  const yt = (q) => "https://www.youtube.com/results?search_query=" + encodeURIComponent(q);
-  $("#view").innerHTML = `<section class="view wrap"><h2>Videos</h2><p class="sub">Suggested channels for HSK 4–5, plus your own saved videos.</p>
-    <h3>My videos</h3>
-    <div class="list">${myVideos.length ? myVideos.map((v, i) => {
-      const src = v.id ? `https://www.youtube-nocookie.com/embed/${v.id}?playsinline=1&rel=0${v.list ? "&list=" + v.list : ""}` : `https://www.youtube-nocookie.com/embed/videoseries?list=${v.list}`;
-      return `<div class="vid"><div class="row" style="flex-wrap:nowrap"><div class="name" style="flex:1">${esc(v.title)}</div><button class="chip" data-del="${i}">Remove</button></div>
-        ${openVid === i ? `<div class="embed"><iframe src="${esc(src)}" allow="autoplay; encrypted-media; picture-in-picture" allowfullscreen title="${esc(v.title)}"></iframe></div>` : ""}
-        <div class="row" style="margin-top:8px"><button class="btn" data-open="${i}">${openVid === i ? "Close player" : "Watch here"}</button><a class="btn" href="${esc(v.url)}" target="_blank" rel="noopener">Open in YouTube</a></div></div>`;
-    }).join("") : `<p class="empty">No saved videos yet. Copy a link from the YouTube app (Share → Copy link) and paste it below.</p>`}</div>
-    <form class="add" id="addv" style="margin-top:12px">
-      <input type="url" id="vurl" placeholder="Paste a YouTube link" required>
-      <input type="text" id="vtitle" placeholder="Title (optional)">
-      <button class="btn primary">Save video</button></form>
-    <h3>Suggested channels</h3>
-    <div class="list">${D.videos.map((v) => `<div class="vid"><div class="row" style="flex-wrap:nowrap"><div class="name zh" style="flex:1">${esc(v.name)}</div><span class="badge">${esc(v.tag)}</span></div>
-      <p>${esc(v.why)}</p><a class="btn" href="${yt(v.q)}" target="_blank" rel="noopener">Find on YouTube ›</a></div>`).join("")}</div>
-  </section>`;
-  $("#addv").onsubmit = (e) => {
-    e.preventDefault();
-    const url = $("#vurl").value, p = ytParse(url);
-    if (!p) return alertBox("That doesn't look like a YouTube video or playlist link.");
-    myVideos.unshift({ url: url.trim(), id: p.id, list: p.list, title: $("#vtitle").value.trim() || "Saved video" });
-    store.set("videos", myVideos); openVid = null; renderVideos();
-  };
-  document.querySelectorAll("[data-open]").forEach((b) => (b.onclick = () => { openVid = openVid === +b.dataset.open ? null : +b.dataset.open; renderVideos(); }));
-  document.querySelectorAll("[data-del]").forEach((b) => (b.onclick = () => { myVideos.splice(+b.dataset.del, 1); store.set("videos", myVideos); openVid = null; renderVideos(); }));
-}
-
-/* ---------- voice settings ---------- */
+/* ---------- ajustes: voz y progreso ---------- */
 function renderVoice() {
   TTS.load();
   const opts = (sel) => TTS.voices.map((v) => `<option ${v.name === sel ? "selected" : ""}>${esc(v.name)}</option>`).join("");
   const best = TTS.voices[0];
-  $("#view").innerHTML = `<section class="view wrap"><a class="back" href="#cards">‹ Back</a><h2>Voice & settings</h2>
-    <p class="sub">The app reads Chinese aloud with your iPhone's built-in voices. ${TTS.voices.length ? `${TTS.voices.length} Chinese voice${TTS.voices.length > 1 ? "s" : ""} found.` : "No Chinese voice found yet."}</p>
-    ${TTS.voices.length ? `<label class="f" for="va">Main voice</label><select id="va">${opts(TTS.pick(S.voiceA, 0).name)}</select>
-    <label class="f" for="vb">Second voice (for dialogues)</label><select id="vb">${opts(TTS.pick(S.voiceB, 1).name)}</select>
-    <div class="row" style="margin-top:10px"><button class="btn primary" id="test">${svg(ICON.speak)} Test voices</button></div>` : ""}
-    <div class="panel"><strong>Get the most natural voice (one-time, free)</strong>
-      <ol><li>Open the iPhone <b>Settings</b> app → <b>Accessibility</b> → <b>Spoken Content</b> → <b>Voices</b>.</li>
-      <li>Choose <b>Chinese (China mainland)</b>.</li>
-      <li>Download a voice marked <b>Premium</b> or <b>Enhanced</b> (they are much more natural than the default).</li>
-      <li>Close and reopen this app, then pick that voice above.</li></ol>
-      ${best && TTS.score(best) < 20 ? `<p class="small">None of your current Chinese voices is Premium or Enhanced yet.</p>` : ""}</div>
-    <h3>Progress</h3>
-    <p class="small">Progress is saved on this phone only.</p>
-    <button class="btn" id="reset">Reset all progress</button> <span class="small" id="rmsg"></span>
+  $("#view").innerHTML = `<section class="view wrap"><a class="back" href="#map">‹ El camino</a><h2>Ajustes</h2>
+    <p class="sub">La app lee el chino en voz alta con las voces de tu iPhone. ${TTS.voices.length ? `${TTS.voices.length} voz${TTS.voices.length > 1 ? "es" : ""} china${TTS.voices.length > 1 ? "s" : ""} encontrada${TTS.voices.length > 1 ? "s" : ""}.` : "Todavía no se ha encontrado ninguna voz china."}</p>
+    ${TTS.voices.length ? `<label class="f" for="va">Voz principal</label><select id="va">${opts(TTS.pick(S.voiceA, 0).name)}</select>
+    <label class="f" for="vb">Segunda voz</label><select id="vb">${opts(TTS.pick(S.voiceB, 1).name)}</select>
+    <div class="row" style="margin-top:10px"><button class="btn primary" id="test">${svg(ICON.speak)} Probar voces</button></div>` : ""}
+    <div class="panel"><strong>Consigue la voz más natural (una vez, gratis)</strong>
+      <ol><li>Abre <b>Ajustes</b> del iPhone → <b>Accesibilidad</b> → <b>Contenido leído</b> → <b>Voces</b>.</li>
+      <li>Elige <b>Chino (China continental)</b>.</li>
+      <li>Descarga una voz marcada como <b>Premium</b> o <b>Mejorada</b>: suenan mucho más naturales.</li>
+      <li>Cierra y vuelve a abrir la app y elige esa voz aquí arriba.</li></ol>
+      ${best && TTS.score(best) < 20 ? `<p class="small">Ninguna de tus voces chinas es Premium o Mejorada todavía.</p>` : ""}</div>
+    <h3>Progreso</h3>
+    <p class="small">Tu progreso se guarda solo en este teléfono.</p>
+    <button class="btn" id="reset">Borrar todo el progreso</button> <span class="small" id="rmsg"></span>
   </section>`;
   const va = $("#va"), vb = $("#vb");
   if (va) { va.onchange = () => { S.voiceA = va.value; saveS(); }; vb.onchange = () => { S.voiceB = vb.value; saveS(); }; }
   const t = $("#test"); if (t) t.onclick = () => TTS.play([{ text: "你好，我是第一个声音。今天我们一起练习中文吧。" }, { text: "好啊，我是第二个声音，很高兴认识你。", speaker: "B" }], { rate: 0.9 });
   let armed = false;
   $("#reset").onclick = () => {
-    if (!armed) { armed = true; $("#reset").textContent = "Tap again to confirm"; return; }
+    if (!armed) { armed = true; $("#reset").textContent = "Toca otra vez para confirmar"; return; }
     Object.assign(G, { xp: 0, streak: 0, best: 0, last: "", freezes: 0, days: {}, done: {}, exams: {}, items: [], learned: [], reviews: {} }); saveG(); updateStats();
-    cards = {}; scores = {}; store.set("cards", cards); store.set("scores", scores); DECKS.forEach((l) => store.set(newKey(l), { date: "", n: 0 }));
-    Object.keys(quizState).forEach((k) => delete quizState[k]); queue = null; S.lRate = 0.8; saveS();
-    $("#reset").textContent = "Reset all progress"; armed = false; $("#rmsg").textContent = "Progress cleared.";
+    cards = {}; store.set("cards", cards); queue = null; S.lRate = 0.8; saveS();
+    $("#reset").textContent = "Borrar todo el progreso"; armed = false; $("#rmsg").textContent = "Progreso borrado.";
   };
 }
+
 
 /* ================= 历史之路 · game layer ================= */
 const pad = (x) => String(x).padStart(2, "0");
@@ -494,7 +307,7 @@ function renderMap() {
     cta = `<a class="cta ${inf.kind}" href="${inf.href}"><div class="cta-k">${inf.label} · Etapa ${nxt.st.n} · ${inf.min} min</div>
       <div class="cta-t zh">${esc(inf.zh)}</div><div class="cta-s">${esc(inf.sub)}</div><span class="cta-go">${svg(ICON.play)} Empezar</span></a>`; }
   else if (nxt) cta = `<div class="cta wait"><div class="cta-k">Etapa ${nxt.st.n}</div><div class="cta-t zh">${esc(nxt.st.zh)}</div><div class="cta-s">El contenido de esta etapa está en preparación. Mientras tanto, repasa tus tarjetas.</div></div>`;
-  const due = dueCount("H");
+  const due = dueCount();
   $("#view").innerHTML = `<section class="view wrap">
     <div class="status">
       <div class="rank"><span class="rank-zh serif">${rk[1]}</span><div><div class="rank-es">${rk[2]}</div>
@@ -715,29 +528,21 @@ function renderTreasures() {
   </section>`;
 }
 
-/* ---------- practice hub ---------- */
-function renderMore() {
-  const L = [["#dialogues", "说", "Diálogos", "Conversaciones cotidianas con audio"], ["#reading", "读", "Lectura", "Textos con preguntas"], ["#listening", "听", "Escucha", "Velocidad que se adapta a tus resultados"], ["#videos", "看", "Vídeos", "Canales recomendados y tus enlaces"], ["#voice", "声", "Voz y ajustes", "Elige la voz china de tu iPhone"]];
-  $("#view").innerHTML = `<section class="view wrap"><h2>Práctica libre</h2><p class="sub">Para cuando te sobre tiempo, fuera del camino.</p>
-    <ul class="list">${L.map(([h, g, t, s]) => `<li><a class="item" href="${h}"><span class="seal zh" style="width:40px;height:40px">${g}</span><div class="body"><div style="font-weight:700">${t}</div><div class="en">${s}</div></div><span class="chev">›</span></a></li>`).join("")}</ul></section>`;
-}
-
 /* ---------- router ---------- */
-const TABS = [["map", "征", "Camino"], ["cards", "卡", "Repaso"], ["treasures", "宝", "Tesoros"], ["more", "练", "Práctica"]];
-const TITLES = { map: "历史之路", stage: "历史之路", lesson: "历史之路", exam: "考试", cards: "Repaso", treasures: "珍宝阁", more: "Práctica", dialogues: "Diálogos", dialogue: "Diálogo", reading: "Lectura", listening: "Escucha", videos: "Vídeos", voice: "Ajustes" };
+const TABS = [["map", "征", "Camino"], ["cards", "卡", "Repaso"], ["treasures", "宝", "Tesoros"]];
+const TITLES = { map: "历史之路", stage: "历史之路", lesson: "历史之路", exam: "考试", cards: "Repaso", treasures: "珍宝阁", voice: "Ajustes" };
 function go(h) { location.hash = h; }
 function route() {
   TTS.stop();
   const [name, n] = (location.hash.slice(1) || "map").split("-");
   document.body.classList.remove("immersive");
-  const tab = { stage: "map", lesson: "map", exam: "map", dialogue: "more", dialogues: "more", reading: "more", listening: "more", videos: "more", voice: "more" }[name] || name;
+  const tab = { stage: "map", lesson: "map", exam: "map" }[name] || name;
   document.querySelectorAll("nav.tabs a").forEach((a) => a.classList.toggle("on", a.dataset.tab === tab));
   $("#title").textContent = TITLES[name] || "中文练习";
   updateStats();
   if (name !== "lesson") LS = null;
   if (name !== "exam") EX = null;
-  ({ map: renderMap, stage: () => renderStage(+n), lesson: () => renderLesson(n), exam: () => renderExam(+n), treasures: renderTreasures, more: renderMore, cards: renderCards, dialogues: renderDialogues, dialogue: () => renderDialogue(+n), reading: () => n != null ? renderReading(+n) : renderReadings(),
-     listening: () => n != null ? renderListening(+n) : renderListenings(), videos: renderVideos, voice: renderVoice }[name] || renderMap)();
+  ({ map: renderMap, stage: () => renderStage(+n), lesson: () => renderLesson(n), exam: () => renderExam(+n), treasures: renderTreasures, cards: renderCards, voice: renderVoice }[name] || renderMap)();
   scrollTo(0, 0);
 }
 $("#tabs").innerHTML = TABS.map(([h, g, t]) => `<a href="#${h}" data-tab="${h}"><span class="g zh">${g}</span>${t}</a>`).join("");

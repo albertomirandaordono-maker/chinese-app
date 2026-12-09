@@ -4,16 +4,17 @@ A gamified journey through Chinese history, from today back to the myths: 18 sta
 2 final bosses (~45 min) and an exam. Streaks, XP, imperial-exam ranks and collectible historical objects.
 Stage content lives in `tools/journey.js` (stage 1 is complete; the others are outlined).
 
-A personal iPhone web app for HSK 4–5 learners: flashcards with spaced repetition, dialogues,
-reading texts with questions, listening exercises whose speed adapts to your scores, and YouTube suggestions.
+A personal iPhone web app for HSK 5 learners. Each lesson has keyword flashcards, a text with pinyin and
+Spanish/English translation read aloud, a word list and comprehension questions. Learned words go into a
+spaced-repetition review deck. The UI is in Spanish.
 
 ## Files
 - `index.html`, `app.css`, `app.js`: the app
-- `data.js`: all the learning content, generated from `tools/content.js` and `tools/vocab_more.js` (HSK 4, 5 and 6 flashcard decks, 60 words each)
+- `data.js`: all the learning content, generated from `tools/journey.js`
 - `sw.js`, `manifest.json`, `icon-*.png`: let it install on the home screen and work offline
 
 ## Add or change content
-1. Edit `tools/content.js` (words, dialogues, readings, listening passages, video suggestions).
+1. Edit `tools/journey.js` (stage outline, missions, bosses, exams).
 2. Run `cd tools && npm install && node build.js` to regenerate `data.js` with pinyin.
 3. Bump `VERSION` in `sw.js` so phones pick up the update.
 
