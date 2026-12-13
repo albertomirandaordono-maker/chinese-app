@@ -277,3 +277,7 @@ body.immersive main{padding-bottom:calc(110px + env(safe-area-inset-bottom,0px))
 .relic .rn{font-weight:700;font-size:17px;color:var(--ink)}
 .relic p{text-align:left}
 @media(prefers-reduced-motion:reduce){.stamp,.prize.reveal .art{animation:none}}
+.ellist{display:flex;flex-direction:column;gap:6px;margin:8px 0}
+.elv{display:flex;align-items:center;gap:6px;padding:8px 10px;border:1px solid var(--line);border-radius:12px}
+.elv .chip{padding:6px 10px}
+#elkey{font:inherit;padding:10px 12px;border:1px solid var(--line);border-radius:10px;background:var(--card,#fff);color:inherit}
