@@ -41,7 +41,7 @@ data.journey = J.outline.map((o, i) => {
 data.jwords = [...jwords.values()];
 // Recorded audio (tools/make_audio.py): every sentence the app reads aloud, and the clips that exist for them.
 const crypto = require("crypto");
-const VOICE = "zh-CN-XiaoxiaoNeural";
+const VOICE = "zh-CN-YunxiNeural";
 const texts = new Set();
 for (const st of data.journey) for (const l of [...(st.ready ? st.missions : []), ...(st.ready ? st.bosses : [])]) {
   l.words.forEach((w) => { texts.add(w.h); if (w.ex) texts.add(w.ex.zh); });

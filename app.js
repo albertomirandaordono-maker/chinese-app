@@ -124,7 +124,7 @@ const EL = {
     else if (/^el/.test(m)) alertBox("ElevenLabs: " + m.slice(2) + " · uso la voz del iPhone");
   },
 };
-// Recorded native audio (Microsoft 晓晓 voice), shipped with the app in audio/.
+// Recorded native audio (Microsoft 云希 voice), shipped with the app in audio/.
 async function recClip(t) {
   const id = D.audio[t]; if (!id) return null;
   const r = await fetch("audio/" + id + ".mp3"); if (!r.ok) throw new Error("rec" + r.status);
@@ -143,7 +143,9 @@ function speakOne(item, rate) {
 async function prefetchAudio() {
   if ((S.vsrc || "rec") !== "rec" || !("caches" in window) || !navigator.onLine) return;
   try {
-    const c = await caches.open("zw-audio"), ids = [...new Set(Object.values(D.audio))];
+    const c = await caches.open("zw-audio"), ids = [...new Set(Object.values(D.audio))], keep = new Set(ids);
+    // drop recorded clips of a voice no longer used
+    for (const k of await c.keys()) { const m = k.url.match(/\/audio\/([0-9a-f]{12})\.mp3$/); if (m && !keep.has(m[1])) await c.delete(k); }
     for (const id of ids) { const u = new URL("audio/" + id + ".mp3", location.href).href; if (!(await c.match(u))) { const r = await fetch(u); if (r.ok) await c.put(u, r); } }
   } catch {}
 }
@@ -301,8 +303,8 @@ function renderVoice() {
   const best = TTS.voices[0];
   $("#view").innerHTML = `<section class="view wrap"><a class="back" href="#map">‹ El camino</a><h2>Ajustes</h2>
     <h3>Voz</h3>
-    <div class="row">${[["rec", "晓晓 · nativa (recomendada)"], ["el", "ElevenLabs"], ["ios", "iPhone"]].map(([k, t]) => `<button class="chip ${(S.vsrc || "rec") === k ? "on" : ""}" data-vsrc="${k}">${t}</button>`).join("")}</div>
-    <p class="small">${(S.vsrc || "rec") === "rec" ? "Voz china nativa grabada (Microsoft 晓晓), incluida en la app: sin clave, sin límites y funciona sin conexión." : (S.vsrc === "el" ? "Usa tu clave de ElevenLabs (abajo)." : "Usa la voz china del iPhone (abajo).")}</p>
+    <div class="row">${[["rec", "云希 · nativa (recomendada)"], ["el", "ElevenLabs"], ["ios", "iPhone"]].map(([k, t]) => `<button class="chip ${(S.vsrc || "rec") === k ? "on" : ""}" data-vsrc="${k}">${t}</button>`).join("")}</div>
+    <p class="small">${(S.vsrc || "rec") === "rec" ? "Voz china nativa grabada (Microsoft 云希), incluida en la app: sin clave, sin límites y funciona sin conexión." : (S.vsrc === "el" ? "Usa tu clave de ElevenLabs (abajo)." : "Usa la voz china del iPhone (abajo).")}</p>
     <div class="row" style="margin-top:6px"><button class="btn" id="vtest">${svg(ICON.speak)} Probar</button></div>
     <h3>Voz de IA (ElevenLabs)</h3>
     <p class="small">Voces mucho más naturales. Cada frase se genera una vez y se guarda en el móvil. El plan gratis da 10.000 caracteres al mes (la etapa 1 entera son unos ${stageChars(1).toLocaleString("es")}).</p>
@@ -331,7 +333,7 @@ function renderVoice() {
     <h3>Progreso</h3>
     <p class="small">Tu progreso se guarda solo en este teléfono.</p>
     <button class="btn" id="reset">Borrar todo el progreso</button> <span class="small" id="rmsg"></span>
-    <p class="small" style="margin-top:18px">Versión 14 · 历史之路</p>
+    <p class="small" style="margin-top:18px">Versión 15 · 历史之路</p>
   </section>`;
   const SAMPLE = "你好！今天我们一起走一走中国的历史之路吧。";
   document.querySelectorAll("[data-vsrc]").forEach((b) => (b.onclick = () => { S.vsrc = b.dataset.vsrc; saveS(); renderVoice(); prefetchAudio(); }));

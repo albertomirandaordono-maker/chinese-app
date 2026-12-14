@@ -3,7 +3,7 @@
 import asyncio, hashlib, json, os, sys
 import edge_tts
 
-VOICE = "zh-CN-XiaoxiaoNeural"
+VOICE = "zh-CN-YunxiNeural"
 HERE = os.path.dirname(os.path.abspath(__file__))
 OUT = os.path.join(HERE, "..", "audio")
 PROXY = os.environ.get("HTTPS_PROXY") or os.environ.get("https_proxy")
@@ -18,7 +18,7 @@ async def one(text, sem):
     async with sem:
         for attempt in range(4):
             try:
-                await edge_tts.Communicate(text, VOICE, rate="-5%", proxy=PROXY).save(path + ".part")
+                await edge_tts.Communicate(text, VOICE, rate="+0%", proxy=PROXY).save(path + ".part")
                 os.replace(path + ".part", path)
                 return 1
             except Exception as e:
