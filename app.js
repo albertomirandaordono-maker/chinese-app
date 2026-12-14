@@ -37,7 +37,9 @@ const TTS = {
   // items: [{text, speaker}] ; speaks one by one so we can highlight
   play(items, { rate = 1, start = 0, onItem, onDone } = {}) {
     this.stop();
-    if (EL.on()) return this.playEL(items, { rate, start, onItem, onDone });
+    const src = S.vsrc || "rec", o = { rate, start, onItem, onDone };
+    if (src === "rec" && items.some((x) => D.audio[x.text])) return this.playClips(items, (x) => recClip(x.text), o);
+    if (src === "el" && EL.on()) return this.playClips(items, (x) => EL.clip(x.text, EL.vid(x.speaker)), o);
     if (!("speechSynthesis" in window)) { alertBox("Este navegador no puede leer chino en voz alta."); return; }
     if (!this.voices.length) this.load();
     const tk = this.token;
@@ -59,27 +61,31 @@ const TTS = {
     next(start);
   },
   say(text, rate = 0.9) { this.play([{ text }], { rate }); },
-  // Same as play, with ElevenLabs clips (fetched once, then from the phone); the next sentence is prepared while one plays.
-  async playEL(items, { rate = 1, start = 0, onItem, onDone } = {}) {
-    const tk = this.token, get = (i) => items[i] ? EL.clip(items[i].text, EL.vid(items[i].speaker)) : Promise.resolve(null);
-    let next = get(start);
+  // Plays audio clips (recorded or ElevenLabs) one sentence at a time; the next one is prepared while one plays.
+  // A sentence without a clip is read by the iPhone voice.
+  async playClips(items, get, { rate = 1, start = 0, onItem, onDone } = {}) {
+    const tk = this.token, load = (i) => items[i] ? Promise.resolve().then(() => get(items[i])) : Promise.resolve(null);
+    let next = load(start);
     for (let i = start; i < items.length; i++) {
       let b;
       try { b = await next; } catch (e) { if (tk !== this.token) return; EL.err(e); return this.fallback(items, { rate, start: i, onItem, onDone }); }
       if (tk !== this.token) return;
-      next = get(i + 1); next.catch(() => {});
+      next = load(i + 1); next.catch(() => {});
       onItem && onItem(i);
-      if (lastUrl) URL.revokeObjectURL(lastUrl);
-      lastUrl = URL.createObjectURL(b); player.src = lastUrl;
-      player.playbackRate = Math.min(1.25, Math.max(0.6, rate + 0.1));
-      try { await player.play(); } catch { if (tk === this.token) return this.fallback(items, { rate, start: i, onItem, onDone }); return; }
-      const ended = await new Promise((res) => { player.onended = () => res(true); player.onerror = player.onpause = () => res(false); });
+      let ended;
+      if (b) {
+        if (lastUrl) URL.revokeObjectURL(lastUrl);
+        lastUrl = URL.createObjectURL(b); player.src = lastUrl;
+        player.playbackRate = Math.min(1.25, Math.max(0.6, rate + 0.1));
+        try { await player.play(); } catch { if (tk === this.token) return this.fallback(items, { rate, start: i, onItem, onDone }); return; }
+        ended = await new Promise((res) => { player.onended = () => res(true); player.onerror = () => res(false); player.onpause = () => res(player.ended || player.currentTime >= player.duration - 0.05); });
+      } else ended = await speakOne(items[i], rate);
       if (tk !== this.token || !ended) return;
       await new Promise((r) => setTimeout(r, items[i].pause || 250));
     }
     if (tk === this.token) onDone && onDone(true);
   },
-  fallback(items, o) { const k = S.elKey; S.elKey = ""; try { this.play(items, o); } finally { S.elKey = k; } },
+  fallback(items, o) { const v = S.vsrc; S.vsrc = "ios"; try { this.play(items, o); } finally { S.vsrc = v; } },
 };
 if ("speechSynthesis" in window) { TTS.load(); speechSynthesis.onvoiceschanged = () => TTS.load(); }
 /* ---------- AI voice (ElevenLabs): each sentence is generated once and kept on the phone ---------- */
@@ -118,6 +124,30 @@ const EL = {
     else if (/^el/.test(m)) alertBox("ElevenLabs: " + m.slice(2) + " · uso la voz del iPhone");
   },
 };
+// Recorded native audio (Microsoft 晓晓 voice), shipped with the app in audio/.
+async function recClip(t) {
+  const id = D.audio[t]; if (!id) return null;
+  const r = await fetch("audio/" + id + ".mp3"); if (!r.ok) throw new Error("rec" + r.status);
+  return r.blob();
+}
+// iPhone voice for one sentence (used when a sentence has no clip).
+function speakOne(item, rate) {
+  return new Promise((res) => {
+    if (!("speechSynthesis" in window)) return res(true);
+    const v = TTS.pick(S.voiceA, 0), u = new SpeechSynthesisUtterance(item.text);
+    if (v) u.voice = v; u.lang = (v && v.lang) || "zh-CN"; u.rate = rate;
+    u.onend = () => res(true); u.onerror = () => res(false); speechSynthesis.speak(u);
+  });
+}
+// Keep every recorded clip on the phone (the service worker stores them), so lessons work offline on the MRT.
+async function prefetchAudio() {
+  if ((S.vsrc || "rec") !== "rec" || !("caches" in window) || !navigator.onLine) return;
+  try {
+    const c = await caches.open("zw-audio"), ids = [...new Set(Object.values(D.audio))];
+    for (const id of ids) { const u = new URL("audio/" + id + ".mp3", location.href).href; if (!(await c.match(u))) { const r = await fetch(u); if (r.ok) await c.put(u, r); } }
+  } catch {}
+}
+setTimeout(prefetchAudio, 4000);
 // One audio element; iOS needs it "unlocked" by a tap before it can play later.
 const player = new Audio(); player.preload = "auto";
 let audioOn = false, lastUrl = null;
@@ -235,14 +265,14 @@ function wirePlayer(items, rateKey, rerender) {
     const el = document.querySelector(`[data-i="${i}"]`);
     if (el) { el.classList.add("now"); el.scrollIntoView({ block: "center", behavior: "smooth" }); }
   };
-  const done = () => { playing = false; btn.innerHTML = ICON.play + " Play all"; document.querySelectorAll(".now").forEach((e) => e.classList.remove("now")); };
+  const done = () => { playing = false; btn.innerHTML = ICON.play + " Narración"; document.querySelectorAll(".now").forEach((e) => e.classList.remove("now")); };
   btn.onclick = () => {
     if (playing) { TTS.stop(); return done(); }
-    playing = true; btn.innerHTML = ICON.stop + " Stop";
+    playing = true; btn.innerHTML = ICON.stop + " Parar";
     TTS.play(items, { rate: S[rateKey], onItem: mark, onDone: done });
   };
   document.querySelectorAll("[data-i]").forEach((el) => (el.onclick = () => {
-    const i = +el.dataset.i; playing = false; btn.innerHTML = ICON.play + " Play all";
+    const i = +el.dataset.i; playing = false; btn.innerHTML = ICON.play + " Narración";
     TTS.play([items[i]], { rate: S[rateKey], onItem: mark, onDone: done });
   }));
   document.querySelectorAll("[data-rate]").forEach((b) => (b.onclick = () => { S[b.dataset.key] = +b.dataset.rate; saveS(); TTS.stop(); rerender(); }));
@@ -270,6 +300,10 @@ function renderVoice() {
   const opts = (sel) => TTS.voices.map((v) => `<option ${v.name === sel ? "selected" : ""}>${esc(v.name)}</option>`).join("");
   const best = TTS.voices[0];
   $("#view").innerHTML = `<section class="view wrap"><a class="back" href="#map">‹ El camino</a><h2>Ajustes</h2>
+    <h3>Voz</h3>
+    <div class="row">${[["rec", "晓晓 · nativa (recomendada)"], ["el", "ElevenLabs"], ["ios", "iPhone"]].map(([k, t]) => `<button class="chip ${(S.vsrc || "rec") === k ? "on" : ""}" data-vsrc="${k}">${t}</button>`).join("")}</div>
+    <p class="small">${(S.vsrc || "rec") === "rec" ? "Voz china nativa grabada (Microsoft 晓晓), incluida en la app: sin clave, sin límites y funciona sin conexión." : (S.vsrc === "el" ? "Usa tu clave de ElevenLabs (abajo)." : "Usa la voz china del iPhone (abajo).")}</p>
+    <div class="row" style="margin-top:6px"><button class="btn" id="vtest">${svg(ICON.speak)} Probar</button></div>
     <h3>Voz de IA (ElevenLabs)</h3>
     <p class="small">Voces mucho más naturales. Cada frase se genera una vez y se guarda en el móvil. El plan gratis da 10.000 caracteres al mes (la etapa 1 entera son unos ${stageChars(1).toLocaleString("es")}).</p>
     <label class="f" for="elkey">Clave de ElevenLabs</label>
@@ -297,9 +331,11 @@ function renderVoice() {
     <h3>Progreso</h3>
     <p class="small">Tu progreso se guarda solo en este teléfono.</p>
     <button class="btn" id="reset">Borrar todo el progreso</button> <span class="small" id="rmsg"></span>
-    <p class="small" style="margin-top:18px">Versión 13 · 历史之路</p>
+    <p class="small" style="margin-top:18px">Versión 14 · 历史之路</p>
   </section>`;
   const SAMPLE = "你好！今天我们一起走一走中国的历史之路吧。";
+  document.querySelectorAll("[data-vsrc]").forEach((b) => (b.onclick = () => { S.vsrc = b.dataset.vsrc; saveS(); renderVoice(); prefetchAudio(); }));
+  $("#vtest").onclick = () => { const st = D.journey[0], l = st.missions[0]; TTS.play(l.paras[0].s.slice(0, 2).map((x) => ({ text: x.zh })), { rate: S.rRate }); };
   $("#elsave").onclick = async () => {
     S.elKey = $("#elkey").value.trim(); saveS(); const m = $("#elmsg");
     if (!S.elKey) { S.elA = S.elB = ""; saveS(); return renderVoice(); }

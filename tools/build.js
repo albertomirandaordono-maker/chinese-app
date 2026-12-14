@@ -39,6 +39,20 @@ data.journey = J.outline.map((o, i) => {
   return { ...base, missions: c.missions.map(lesson("m")), bosses: c.bosses.map(lesson("b")), exam: c.exam.map(Q) };
 });
 data.jwords = [...jwords.values()];
+// Recorded audio (tools/make_audio.py): every sentence the app reads aloud, and the clips that exist for them.
+const crypto = require("crypto");
+const VOICE = "zh-CN-XiaoxiaoNeural";
+const texts = new Set();
+for (const st of data.journey) for (const l of [...(st.ready ? st.missions : []), ...(st.ready ? st.bosses : [])]) {
+  l.words.forEach((w) => { texts.add(w.h); if (w.ex) texts.add(w.ex.zh); });
+  [...l.paras, ...(l.listen ? l.listen.paras : [])].forEach((p) => p.s.forEach((x) => texts.add(x.zh)));
+}
+fs.writeFileSync(path.join(__dirname, "audio_texts.json"), JSON.stringify([...texts], null, 0));
+const clip = (t) => crypto.createHash("sha1").update(VOICE + "|" + t).digest("hex").slice(0, 12);
+const adir = path.join(__dirname, "..", "audio");
+const have = new Set(fs.existsSync(adir) ? fs.readdirSync(adir).filter((f) => f.endsWith(".mp3")).map((f) => f.slice(0, 12)) : []);
+data.audio = {};
+for (const t of texts) if (have.has(clip(t))) data.audio[t] = clip(t);
 const out = path.join(__dirname, "..", "data.js");
 fs.writeFileSync(out, "window.DATA=" + JSON.stringify(data) + ";\n");
-console.log("wrote", out, fs.statSync(out).size, "bytes;", data.journey.filter((x) => x.ready).length, "stages ready,", data.jwords.length, "history words");
+console.log("wrote", out, fs.statSync(out).size, "bytes;", data.journey.filter((x) => x.ready).length, "stages ready,", data.jwords.length, "history words,", Object.keys(data.audio).length + "/" + texts.size, "sentences with audio");

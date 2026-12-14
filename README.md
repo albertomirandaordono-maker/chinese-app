@@ -16,7 +16,9 @@ spaced-repetition review deck. The UI is in Spanish.
 ## Add or change content
 1. Edit `tools/journey.js` (stage outline, missions, bosses, exams).
 2. Run `cd tools && npm install && node build.js` to regenerate `data.js` with pinyin.
-3. Bump `VERSION` in `sw.js` so phones pick up the update.
+3. Generate the native audio for new sentences: `cd tools && SSL_CERT_FILE=/root/.ccr/ca-bundle.crt python3 make_audio.py && node build.js`
+   (Microsoft 晓晓 voice via edge-tts; needs `speech.platform.bing.com` allowed; files go to `audio/`).
+4. Bump `VERSION` in `sw.js` so phones pick up the update.
 
 ## Put it on your iPhone
 1. Publish this folder with GitHub Pages (Settings → Pages → Deploy from branch → `main`, root).
