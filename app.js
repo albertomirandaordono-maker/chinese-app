@@ -105,9 +105,10 @@ const EL = {
     const r = await fetch(this.api + "voices", { headers: { "xi-api-key": S.elKey } });
     if (!r.ok) throw new Error("el" + r.status);
     const j = await r.json();
-    this.list = (j.voices || []).map((v) => { const l = v.labels || {}; return { id: v.voice_id, name: v.name, free: v.category === "premade",
-      desc: [l.gender === "female" ? "mujer" : l.gender === "male" ? "hombre" : "", l.age, l.accent, v.category === "premade" ? "gratis" : "de pago"].filter(Boolean).join(" · ") }; })
-      .sort((a, b) => b.free - a.free);
+    this.list = (j.voices || []).map((v) => { const l = v.labels || {}; const mine = v.category === "generated" || v.category === "cloned";
+      return { id: v.voice_id, name: v.name, free: v.category === "premade" || mine, mine,
+      desc: [l.gender === "female" ? "mujer" : l.gender === "male" ? "hombre" : "", l.age, l.accent, mine ? "creada por ti" : v.category === "premade" ? "gratis" : "de pago"].filter(Boolean).join(" · ") }; })
+      .sort((a, b) => b.mine - a.mine || b.free - a.free);
   },
   err(e) {
     const m = String(e && e.message || "");
@@ -296,7 +297,7 @@ function renderVoice() {
     <h3>Progreso</h3>
     <p class="small">Tu progreso se guarda solo en este teléfono.</p>
     <button class="btn" id="reset">Borrar todo el progreso</button> <span class="small" id="rmsg"></span>
-    <p class="small" style="margin-top:18px">Versión 12 · 历史之路</p>
+    <p class="small" style="margin-top:18px">Versión 13 · 历史之路</p>
   </section>`;
   const SAMPLE = "你好！今天我们一起走一走中国的历史之路吧。";
   $("#elsave").onclick = async () => {
