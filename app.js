@@ -274,6 +274,7 @@ function renderVoice() {
     <label class="f" for="elkey">Clave de ElevenLabs</label>
     <div class="row"><input type="password" id="elkey" value="${esc(S.elKey || "")}" placeholder="sk_…" autocomplete="off" style="flex:1;min-width:0">
       <button class="btn primary" id="elsave">Guardar</button></div>
+    ${S.elKey ? `<div class="row" style="margin-top:6px"><button class="chip" id="elshow">Mostrar clave</button><button class="chip" id="elcopy">Copiar clave</button></div>` : ""}
     <p class="small" id="elmsg">${S.elKey ? (S.elA ? `Activada · ${EL.used().toLocaleString("es")} caracteres usados desde este móvil` : "Elige una voz abajo") : "Sin activar: se usa la voz del iPhone."}</p>
     ${EL.list.length ? `<p class="small"><b>1</b> = voz principal · <b>2</b> = segunda voz (opcional)</p><div class="ellist">${EL.list.map((v) => `<div class="elv">
       <span style="flex:1;min-width:0"><b>${esc(v.name)}</b><br><span class="small">${esc(v.desc)}</span></span>
@@ -295,7 +296,7 @@ function renderVoice() {
     <h3>Progreso</h3>
     <p class="small">Tu progreso se guarda solo en este teléfono.</p>
     <button class="btn" id="reset">Borrar todo el progreso</button> <span class="small" id="rmsg"></span>
-    <p class="small" style="margin-top:18px">Versión 11 · 历史之路</p>
+    <p class="small" style="margin-top:18px">Versión 12 · 历史之路</p>
   </section>`;
   const SAMPLE = "你好！今天我们一起走一走中国的历史之路吧。";
   $("#elsave").onclick = async () => {
@@ -305,6 +306,8 @@ function renderVoice() {
     try { await EL.voices(); if (!S.elA) { const f = EL.list.find((v) => v.free) || EL.list[0]; if (f) S.elA = f.id; saveS(); } renderVoice(); }
     catch (e) { m.textContent = /40[13]/.test(e.message) ? "ElevenLabs no acepta esa clave. Cópiala otra vez." : "No he podido conectar con ElevenLabs (" + e.message.slice(2) + ")."; }
   };
+  const sh = $("#elshow"); if (sh) sh.onclick = () => { const i = $("#elkey"), show = i.type === "password"; i.type = show ? "text" : "password"; sh.textContent = show ? "Ocultar clave" : "Mostrar clave"; };
+  const cp = $("#elcopy"); if (cp) cp.onclick = async () => { try { await navigator.clipboard.writeText(S.elKey); cp.textContent = "¡Copiada!"; } catch { const i = $("#elkey"); i.type = "text"; i.select(); alertBox("Mantén pulsado el texto y elige Copiar."); } };
   const ld = $("#elload"); if (ld) ld.onclick = () => $("#elsave").onclick();
   document.querySelectorAll("[data-elpick]").forEach((b) => (b.onclick = () => {
     const [w, id] = b.dataset.elpick.split("|");
